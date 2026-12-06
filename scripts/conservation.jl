@@ -1,20 +1,48 @@
 # Effect of conservation-law constraints on the SDP bounds (N = 4, level 1).
 #
-#   julia --project=. scripts/conservation.jl     (writes results/conservation_N4.csv)
+#   julia --project=. scripts/conservation.jl --N 4 --steps 8 --level 1 --eps 0.03
 #
 # Symmetries are switched off explicitly (`symmetries = false`) and added by
 # hand so that each variant is controlled. Variants:
 #   base      — dynamics + positivity only
 #   symmetry  — ⟨S²⟩, ⟨S^x,y,z_tot⟩ conserved (exact SU(2) invariants of every gate)
 #               and S^z_tot|ψ_t⟩ = 0 (Néel is an S^z_tot = 0 eigenstate; pure case)
-#   energy=   — |⟨H⟩_t − E0| ≤ ε at every layer; ε = 0 is infeasible for the
+#   energy=ε  — |⟨H⟩_t − E0| ≤ ε at every layer; ε = 0 is infeasible for the
 #               circuit, ε = 0.03 just covers the observed Trotter drift (not rigorous)
 
 using CircuitSDP
 using DelimitedFiles
 using Printf
+include(joinpath(@__DIR__, "cli.jl"))
 
-N, steps, dt = 4, 8, 0.25
+s = cli_settings("Effect of conservation-law constraints (symmetries, energy window) on the SDP bounds.")
+add_circuit_args!(s; N = 4, steps = 8)
+@add_arg_table! s begin
+    "--level"
+        help = "NPA level"
+        arg_type = Int
+        default = 1
+    "--range"
+        help = "maximal generator span (default: N-1)"
+        arg_type = Int
+        default = -1
+    "--eps"
+        help = "half-width ε of the (non-rigorous) energy window"
+        arg_type = Float64
+        default = 0.03
+    "--solver"
+        help = "SDP solver: mosek (dualised), scs or clarabel"
+        default = "mosek"
+    "--out"
+        help = "output CSV (default: results/conservation_N{N}.csv)"
+        default = ""
+end
+args = parse_cli(s)
+N, steps, dt = args[:N], args[:steps], args[:dt]
+level = args[:level]
+rng = args[:range] < 0 ? N - 1 : args[:range]
+ε = args[:eps]
+optimizer = optimizer_by_name(args[:solver])
 circ = trotter_heisenberg(N; dt, steps)
 ψ0 = neel(N)
 c = N ÷ 2
@@ -28,15 +56,15 @@ sym = (conserved = Observable[total_spin_squared(N), (total_spin(N, a) for a in 
        annihilators = [total_spin(N, 'Z')])
 nosym = (symmetries = false,)
 variants = [("base", nosym), ("symmetry", merge(nosym, sym)),
-            ("energy=0.03", merge(nosym, (windows_on = [(H, E0, 0.03)],))),
-            ("symmetry+energy=0.03", merge(nosym, sym, (windows_on = [(H, E0, 0.03)],)))]
+            ("energy=$ε", merge(nosym, (windows_on = [(H, E0, ε)],))),
+            ("symmetry+energy=$ε", merge(nosym, sym, (windows_on = [(H, E0, ε)],)))]
 
 rows = Any[["variant" "layer" "time" "observable" "exact" "lower" "upper" "status"]]
 for (name, kw) in variants
-    rel = relaxation(circ, ψ0; level = 1, kw...)
+    rel = relaxation(circ, ψ0; level, range = rng, kw...)
     @printf("\n== %s (extra constraints per layer: %d)\n", name, rel.extra[1])
     for t in 1:nlayers(circ), (k, (oname, O)) in enumerate(obs)
-        lo, hi, st = bounds(rel, O, t)
+        lo, hi, st = bounds(rel, O, t; optimizer)
         ex = exact[t+1, k]
         flag = (lo - 1e-5 ≤ ex ≤ hi + 1e-5) ? "" : "  <-- exact outside band"
         iseven(t) && @printf("%3d %5.2f %-5s exact %8.5f  [%8.5f, %8.5f] width %.4f%s\n",
@@ -45,5 +73,6 @@ for (name, kw) in variants
     end
     flush(stdout)
 end
-writedlm("results/conservation_N4.csv", reduce(vcat, rows), ',')
-println("\nwrote results/conservation_N4.csv")
+out = isempty(args[:out]) ? "results/conservation_N$N.csv" : args[:out]
+writedlm(out, reduce(vcat, rows), ',')
+println("\nwrote $out")

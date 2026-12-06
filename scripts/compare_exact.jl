@@ -1,21 +1,35 @@
 # SDP bounds vs exact state-vector simulation for a small Heisenberg chain.
 #
-#   SOLVER=scs julia --project=. scripts/compare_exact.jl
-#
-# Environment: SOLVER (mosek|scs|clarabel), SYMMETRIES (1|0), N (default 4), STEPS (6), DT (0.25),
-# CONFIGS (e.g. "1:3,2:1,2:3", level:range pairs), SPLIT (brick|gate).
+#   julia --project=. scripts/compare_exact.jl --N 4 --steps 8 --configs 1:3,2:1
+#   julia --project=. scripts/compare_exact.jl --help
 
 using CircuitSDP
 using Printf
 using DelimitedFiles
+include(joinpath(@__DIR__, "cli.jl"))
 
-N = parse(Int, get(ENV, "N", "4"))
-steps = parse(Int, get(ENV, "STEPS", "6"))
-dt = parse(Float64, get(ENV, "DT", "0.25"))
-configs = [Tuple(parse.(Int, split(c, ":"))) for c in split(get(ENV, "CONFIGS", "1:$(N-1),2:1"), ",")]
-solver = lowercase(get(ENV, "SOLVER", "mosek"))
-symmetries = get(ENV, "SYMMETRIES", "1") == "1"   # exact SU(2) constraints (default on)
-split_mode = Symbol(get(ENV, "SPLIT", "brick"))
+s = cli_settings("SDP bounds vs exact state-vector simulation of the Trotterised Heisenberg chain (Néel state).")
+add_circuit_args!(s; N = 4, steps = 6)
+add_solver_args!(s)
+@add_arg_table! s begin
+    "--configs"
+        help = "comma-separated level:range pairs (default: 1:N-1,2:1)"
+        default = ""
+    "--split"
+        help = "circuit layers: brick (two per Trotter step) or gate (one gate per layer)"
+        default = "brick"
+        range_tester = x -> x in ("brick", "gate")
+    "--out"
+        help = "output CSV (default: results/exact_N{N}_{split}_{solver}.csv)"
+        default = ""
+end
+args = parse_cli(s)
+N, steps, dt = args[:N], args[:steps], args[:dt]
+configs = parse_configs(isempty(args[:configs]) ? "1:$(N-1),2:1" : args[:configs])
+solver = lowercase(args[:solver])
+optimizer = optimizer_by_name(solver)
+symmetries = args[:symmetries]
+split_mode = Symbol(args[:split])
 
 circ = trotter_heisenberg(N; J = 1.0, dt, steps, split = split_mode)
 ψ0 = neel(N)
@@ -26,7 +40,7 @@ obs = [("Z$c", observable(pauli(c => 'Z'))),
 exact = simulate_exact(circ, ψ0, last.(obs))
 
 mkpath("results")
-outfile = "results/exact_N$(N)_$(split_mode)_$(solver).csv"
+outfile = isempty(args[:out]) ? "results/exact_N$(N)_$(split_mode)_$(solver).csv" : args[:out]
 rows = Any[["level" "range" "layer" "time" "observable" "exact" "lower" "upper" "status"]]
 
 for (level, range) in configs
@@ -37,7 +51,7 @@ for (level, range) in configs
             level, range, st.gens[1], st.strings[1], sum(st.closed), sum(st.open), time() - t0)
     @printf("%5s %6s  %-8s %9s %9s %9s %8s\n", "layer", "time", "obs", "exact", "lower", "upper", "width")
     for t in 1:nlayers(circ), (k, (name, O)) in enumerate(obs)
-        lo, hi, status = bounds(rel, O, t)
+        lo, hi, status = bounds(rel, O, t; optimizer)
         ex = exact[t+1, k]
         flag = (lo - 1e-5 ≤ ex ≤ hi + 1e-5) ? "" : "  <-- exact outside band"
         @printf("%5d %6.3f  %-8s %9.5f %9.5f %9.5f %8.5f%s\n", t, circ.times[t+1], name, ex, lo, hi, hi - lo, flag)

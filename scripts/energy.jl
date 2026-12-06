@@ -1,13 +1,31 @@
 # Energy and symmetry generators along the Trotter circuit, for several dt.
 #
-#   julia --project=. scripts/energy.jl     (N = 4, T = 2; writes results/energy_N4.csv)
+#   julia --project=. scripts/energy.jl --N 4 --T 2.0
 
 using CircuitSDP
 using DelimitedFiles
 using Printf
+include(joinpath(@__DIR__, "cli.jl"))
 
-N = parse(Int, get(ENV, "N", "4"))
-T = parse(Float64, get(ENV, "T", "2.0"))
+s = cli_settings("Energy and total-spin observables along the Trotter circuit for several dt (Néel state, exact).")
+@add_arg_table! s begin
+    "--N"
+        help = "number of sites"
+        arg_type = Int
+        default = 4
+    "--T"
+        help = "final time"
+        arg_type = Float64
+        default = 2.0
+    "--dts"
+        help = "comma-separated Trotter steps"
+        default = "0.25,0.125,0.0625,0.03125,0.015625"
+    "--out"
+        help = "output CSV (default: results/energy_N{N}.csv)"
+        default = ""
+end
+args = parse_cli(s)
+N, T = args[:N], args[:T]
 ψ0 = neel(N)
 H = heisenberg_energy(N)
 obs = [H, total_spin_squared(N), total_spin(N, 'Z')]
@@ -21,7 +39,7 @@ c1 = trotter_heisenberg(N; dt = 0.1, steps = 1)
 
 rows = Any[["dt" "layer" "time" "energy" "S2" "Sz"]]
 @printf("\n%7s %14s %14s %14s %10s %10s\n", "dt", "max|ΔE| all", "max|ΔE| steps", "|ΔE| at T", "max|ΔS²|", "max|ΔSz|")
-for dt in (0.25, 0.125, 0.0625, 0.03125, 0.015625)
+for dt in parse_list(Float64, args[:dts])
     circ = trotter_heisenberg(N; dt, steps = round(Int, T / dt))
     v = simulate_exact(circ, ψ0, obs)
     dE = abs.(v[:, 1] .- E0)
@@ -32,5 +50,6 @@ for dt in (0.25, 0.125, 0.0625, 0.03125, 0.015625)
         push!(rows, [dt t circ.times[t+1] v[t+1, 1] v[t+1, 2] v[t+1, 3]])
     end
 end
-writedlm("results/energy_N$N.csv", reduce(vcat, rows), ',')
-println("\nwrote results/energy_N$N.csv")
+out = isempty(args[:out]) ? "results/energy_N$N.csv" : args[:out]
+writedlm(out, reduce(vcat, rows), ',')
+println("\nwrote $out")

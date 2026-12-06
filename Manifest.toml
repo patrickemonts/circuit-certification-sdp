@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "80770ebc49ee85e77ff046345ac0c0b7f9120812"
+project_hash = "fa3a505b72d278b92c8adcbd2396b7aa8d4dd7b6"
 
 [[deps.AMD]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse_jll"]
@@ -54,6 +54,12 @@ weakdeps = ["SparseArrays", "StaticArrays"]
 git-tree-sha1 = "f9e9a66c9b7be1ad7372bbd9b062d9230c30c5ce"
 uuid = "dce04be8-c92d-5529-be00-80e4d2c0e197"
 version = "2.5.0"
+
+[[deps.ArgParse]]
+deps = ["Logging", "TextWrap"]
+git-tree-sha1 = "22cf435ac22956a7b45b0168abbc871176e7eecc"
+uuid = "c7e460c6-2fb9-53a9-8c5b-16f535851c63"
+version = "1.2.0"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
@@ -149,7 +155,7 @@ weakdeps = ["SparseArrays"]
     ChainRulesCoreSparseArraysExt = "SparseArrays"
 
 [[deps.CircuitSDP]]
-deps = ["Clarabel", "Convex", "DelimitedFiles", "ITensorMPS", "ITensors", "LinearAlgebra", "Mosek", "MosekTools", "Printf", "SparseArrays", "Test"]
+deps = ["Clarabel", "Convex", "DelimitedFiles", "Dualization", "ITensorMPS", "ITensors", "LinearAlgebra", "Mosek", "MosekTools", "Printf", "SCS", "SparseArrays", "Test"]
 path = "."
 uuid = "f49999d0-a895-47c3-8e9c-0e5def265ab6"
 version = "0.1.0"
@@ -990,6 +996,11 @@ version = "1.10.0"
 deps = ["InteractiveUtils", "Logging", "Random", "Serialization"]
 uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 version = "1.11.0"
+
+[[deps.TextWrap]]
+git-tree-sha1 = "43044b737fa70bc12f6105061d3da38f881a3e3c"
+uuid = "b718987f-49a8-5099-9789-dcd902bef87d"
+version = "1.0.2"
 
 [[deps.ThreadedScans]]
 deps = ["ArgCheck"]
