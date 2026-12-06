@@ -1,9 +1,9 @@
 # SDP bounds vs ITensor MPS (TEBD) simulation of the same Trotter circuit.
 #
-#   SOLVER=scs N=16 julia --project=. scripts/compare_itensor.jl
+#   N=4 julia --project=. scripts/compare_itensor.jl
 #
-# Environment: SOLVER (mosek|scs|clarabel), N (default 16), STEPS (4), DT (0.25),
-# CONFIGS (level:range pairs, default "1:3,2:1,2:2"), MAXDIM (MPS bond
+# Environment: SOLVER (mosek|scs|clarabel), N (default 4), STEPS (4), DT (0.25),
+# CONFIGS (level:range pairs, default "1:3,2:1"), MAXDIM (MPS bond
 # dimension, 512), LIGHTCONE (1 = build one program per final layer t with
 # generators restricted to the backward light cone of the observable, plus
 # MARGIN sites on each side; 0 = one program over all layers and all sites).
@@ -13,10 +13,10 @@ using CircuitSDP
 using Printf
 using DelimitedFiles
 
-N = parse(Int, get(ENV, "N", "16"))
+N = parse(Int, get(ENV, "N", "4"))
 steps = parse(Int, get(ENV, "STEPS", "4"))
 dt = parse(Float64, get(ENV, "DT", "0.25"))
-configs = [Tuple(parse.(Int, split(c, ":"))) for c in split(get(ENV, "CONFIGS", "1:3,2:1,2:2"), ",")]
+configs = [Tuple(parse.(Int, split(c, ":"))) for c in split(get(ENV, "CONFIGS", "1:3,2:1"), ",")]
 maxdim = parse(Int, get(ENV, "MAXDIM", "512"))
 lightcone = get(ENV, "LIGHTCONE", "0") == "1"
 margin = parse(Int, get(ENV, "MARGIN", "1"))

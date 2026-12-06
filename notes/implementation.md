@@ -1,0 +1,95 @@
+# Implementation notes — layered SDP for Trotterised Heisenberg circuits
+
+Julia package `CircuitSDP` (in `src/`) implementing the discrete-layer program of
+[setup.md](setup.md) with Convex.jl. Pure (noiseless) circuits only.
+
+## Layout
+
+| File | Content |
+|---|---|
+| `src/pauli.jl` | Pauli strings as bit masks, products with phases, NPA generator sets (`monomials`) |
+| `src/circuit.jl` | Two-qubit gates, their Pauli transfer rules, Trotter circuit, Heisenberg back-propagation, product states |
+| `src/relaxation.jl` | Moment matrices, the Convex.jl program, bounds, solver choice |
+| `src/simulate.jl` | Exact state-vector and ITensor MPS simulation of the same circuit |
+| `test/runtests.jl` | Algebra, transfer rules, simulator agreement, exactness and validity of the relaxation |
+| `scripts/compare_exact.jl` | SDP bounds vs exact simulation (default N = 4) |
+| `scripts/compare_itensor.jl` | SDP bounds vs MPS (default N = 4) |
+
+Run: `julia --project=. test/runtests.jl`, `julia --project=. scripts/compare_itensor.jl` (Mosek by default, `SOLVER=scs` without licence).
+
+## Model and circuit
+
+- $H = J\sum_j \vec S_j\cdot\vec S_{j+1}$, open chain, $\vec S = \vec\sigma/2$.
+- First-order Trotter step of length $dt$: gates $e^{-i\,dt\,J\,\vec S_j\cdot\vec S_{j+1}}$ on bonds $(1,2),(3,4),\dots$, then on $(2,3),(4,5),\dots$.
+- A **circuit layer** is one brickwork sublayer (two layers per Trotter step). With `split = :gate`, every gate is a layer of its own.
+- Initial state: Néel product state $|0101\dots\rangle$ (any pure product state is supported through Bloch vectors).
+- The program certifies the **Trotter circuit**, not the continuous-time evolution. Trotter error is not part of the bounds.
+
+## The program
+
+**Variables.** For each layer $t=1,\dots,L$ a real vector $y_t$ with one entry $y_t[P]=\langle P\rangle_t$ per Pauli string $P$ that appears in $M(t)$. Pauli strings are Hermitian, so the $y_t$ are real. Layer 0 is the product state and enters as constants.
+
+**Moment matrix.** For generators $u_k$ (Pauli strings), $u_k u_l = \phi_{kl} P_{kl}$ with $\phi_{kl}\in\{\pm1,\pm i\}$, so
+$M(t)_{kl} = \phi_{kl}\, y_t[P_{kl}]$. The algebra constraints $\mathrm{tr}(A_iM)=0$ of setup.md are built in by giving equal strings the same variable. $M(t)\succeq0$ is imposed through the real embedding $\begin{pmatrix}\mathrm{Re}\,M & -\mathrm{Im}\,M\\ \mathrm{Im}\,M & \mathrm{Re}\,M\end{pmatrix}\succeq 0$, written as `reshape(A*y, 2n, 2n) ⪰ 0` with a precomputed sparse `A`. Normalisation: $y_t[I]=1$.
+
+**Generators (hierarchy).** `monomials(N, level; range)` returns the identity and every Pauli string of weight $\le$ `level` whose support spans at most `range` sites (last minus first site). Same-site products reduce to a single Pauli, so this is the NPA level-`level` set up to phases. `range` removes monomials that stretch over a large part of the chain. The entries of $M(t)$ then contain strings of weight up to $2\,$`level`.
+
+**Dynamics.** With $U$ the layer unitary, $\langle P\rangle_t = \langle U^\dagger P U\rangle_{t-1} = \sum_Q c_Q\langle Q\rangle_{t-1}$. `heisenberg(P, layer)` computes the expansion from per-gate rules $U^\dagger(\sigma_a\otimes\sigma_b)U = \sum c_{ab}^{cd}\sigma_c\otimes\sigma_d$ (real coefficients). For every $P$ in $M(t)$ the constraint $y_t[P]=\sum_Q c_Q\,y_{t-1}[Q]$ is imposed **iff every $Q$ is a moment of $M(t-1)$**. At $t=1$ every constraint closes, because the product state fixes all $\langle Q\rangle_0$. Strings whose back-propagated operator leaves $M(t-1)$ stay free and are controlled only by positivity. `summary_stats` reports the closed/open counts per layer.
+
+**Objective.** `bounds(rel, O, t)` minimises and maximises $\sum_P o_P\, y_t[P]$. The program always keeps **all** $L$ layers, also when bounding an earlier layer $t<L$. This is still a valid relaxation, and because the dynamics is invertible, positivity at later layers can tighten earlier bounds.
+
+**Light-cone windows (optional).** `relaxation(...; layers = t, windows = lightcone_windows(circ, O, t; margin))` restricts the generators of $M(s)$ to the support of $O$ widened by $(t-s)+$`margin` sites. This is a sub-program of the full one, hence still valid (possibly looser), and its size does not grow with $N$.
+
+## Checks
+
+- Pauli products, Heisenberg rules and product-state expectations against dense matrices.
+- Exact simulator vs ITensor MPS on a 5-site circuit with non-symmetric gates (catches index-order mistakes; ITensors reads a two-site matrix as `kron(s2, s1)`, so gates are passed with swapped sites).
+- **Full level is exact:** for N = 3, level 3 (all 64 strings), upper and lower bounds coincide with the exact value at every layer.
+- **Validity:** for N = 4, level 1, the exact value lies inside the band at every layer.
+
+## Solvers
+
+- Convex.jl formulates `reshape(A*y) ⪰ 0` as an affine map into a PSD cone. Handed to Mosek directly, this becomes a slack PSD matrix plus one equality per matrix entry. `mosek()` therefore wraps Mosek in `Dualization.dual_optimizer`: the dual has the PSD matrix as variable and one equality per moment, the standard cheap form for moment SDPs.
+- Mosek (dualised) is the default and is used for the results below. On N = 6, level 2, range 1 (8 PSD blocks of 128×128 in real form, 1072 moments per layer) one bound takes ≈ 20 s with Mosek, while SCS needs minutes and stalls near 1e-7 accuracy.
+- Mosek often ends with `SLOW_PROGRESS` instead of `OPTIMAL`. A likely cause is that the feasible set has no strictly feasible point: once enough dynamics constraints close, the moments are fixed to those of a pure state, whose moment matrices are singular. The values agree with SCS and with the exact result to ~1e-5, but the solver status is stored with every bound and should be checked.
+- `scs()` (first-order, tolerance 1e-7) is the licence-free fallback.
+- Clarabel is unsuitable beyond small matrices: it factorises a dense $n(n+1)/2$ block per $n\times n$ PSD cone (a 128×128 moment matrix already takes minutes per iteration). Its chordal decomposition also crashes on these sparsity patterns (v0.11), so `clarabel()` switches it off.
+- Select with `SOLVER=mosek|scs|clarabel`.
+- Bounds are floating-point solver outputs, not rigorous yet (see Naceur et al. in setup.md).
+
+## Results
+
+Setup for all runs: $J = 1$, $dt = 0.25$, Néel initial state, brickwork layers (two per Trotter step), observables on the central bond $c = N/2$: $\langle Z_c\rangle$, $\langle Z_cZ_{c+1}\rangle$, $\langle X_cX_{c+1}\rangle$. Solver: Mosek (dualised). Raw data in `results/*.csv` and `results/*.log`.
+
+**Validity.** In every run, the exact value (N = 4) or the MPS value (N = 6) lies inside the SDP band. The largest violation is 4e-10, at solver precision. MPS and exact simulation agree to 2e-15 at N = 6.
+
+**Band width** (upper − lower; the trivial width is 2):
+
+| run | moments / layer | closed / open constraints | t = 0.5 ($Z$, $ZZ$, $XX$) | t = 1.0 | t = 2.0 |
+|---|---|---|---|---|---|
+| N = 4, level 1 | 67 | 516 / 540 | 0.25, 0.56, 0.73 | 0.94, 1.83, 1.87 | 1.99, 2, 2 |
+| N = 4, level 2, range 1 | 256 | 4080 / 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| N = 6, level 1 | 154 | 468 / 756 | 0.25, 0.86, 1.14 | 0.98, 2.00, 2.00 | — |
+| N = 6, level 2, range 1 | 1072 | 5031 / 3537 | 0, 0, 1e-5 | 3e-5, 4e-4, 8e-4 | — |
+
+(N = 4 ran for 16 layers, up to t = 2; N = 6 for 8 layers, up to t = 1. The N = 6 level-2, range-2 run was stopped, because development runs are kept to N ≤ 4.)
+
+**Findings.**
+
+1. **The first two layers are always exact.** Layer 1 is fixed completely by the product state. At layer 2, every one- and two-site moment back-propagates into the two-site moments of layer 1.
+2. **Level 1 widens fast.** Bands open at layer 3 and become trivial for the two-site correlators by t ≈ 1.1 (about 9 layers). One side of $\langle Z_c\rangle$ sticks to the trivial value ±1 throughout; only the side towards the dynamics carries information.
+3. **At N = 4, level 2 with range 1 is exact.** Its moments already contain all 256 Pauli strings, so every dynamics constraint closes and the program reduces to exact Heisenberg propagation; positivity plays no role. N = 4 is therefore too small to test level 2 non-trivially.
+4. **At N = 6, level 2 with range 1 is nearly tight up to t = 1,** with width below 1e-3, even though 41 % of the dynamics constraints are open. Here positivity does real work: it pins the unconstrained moments almost completely. This is the most encouraging result so far, and it should be checked at longer times and in a case where level 2 is not close to complete.
+5. **Splitting the circuit gate by gate does not help at level 1.** The N = 4 bands agree with the brickwork split at equal times to about 1e-3, while 50 % more moment matrices are needed.
+6. **Some rows repeat.** $\langle Z_cZ_{c+1}\rangle$ and $\langle X_cX_{c+1}\rangle$ on the bond acted on by the second sublayer do not change under that sublayer. The Heisenberg gate is $a\,\mathbb 1 + b\,\mathrm{SWAP}$ and these operators are swap-symmetric, so they are conserved, and both the exact values and the bounds repeat.
+7. **Cost.** At N = 4, level 1 needs about 0.5 s per bound and the full 16-layer sweep about 25 s. At N = 6, level 2, range 1 needs about 10–20 s per bound over 8 layers. Each bound re-solves the whole program over all layers, and Convex reformulates it every time.
+
+## Observations and next steps
+
+- Test level 2 and 3 non-trivially without leaving N ≤ 4. For example, use level 2 with range 0 (no nearest-neighbour pairs), or the light-cone windows with margin 0, so that the moment set is not complete.
+- Solve only for layers ≤ t when bounding layer t, and check how much the later layers actually tighten the bound (finding 4 suggests they might).
+- Re-use the Convex formulation between solves (only the objective changes), or move to JuMP / direct MOI if formulation time dominates.
+- Exploit symmetries (Scheer): the Néel state and the Heisenberg circuit conserve $\sum_j Z_j$, and the chain has reflection symmetry. Imposing $\langle P\rangle = 0$ for strings with non-zero U(1) charge and block-diagonalising $M(t)$ should cut the cost substantially.
+- Fix the `SLOW_PROGRESS` statuses: drop the moments already fixed exactly by closed constraints (substitute constants), which removes the lack of a strictly feasible point, or relax equalities by a tiny tolerance.
+- Rigorous rounding of the numerical bounds (Naceur et al.).
+- Noise channels (next stage): replace the unitary transfer rules by Pauli transfer matrices of noisy gates. The constraints stay linear, so the program stays an SDP.
