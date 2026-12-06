@@ -1,66 +1,95 @@
 """SDP bounds for the noisy Trotter circuit vs density matrix and MPS trajectories.
 
-    .venv/bin/python scripts/plot_noise.py
+    .venv/bin/python scripts/plot_noise.py [N]        (default N = 4)
 
-Reads results/noise_N4.csv (scripts/compare_noise.jl); writes
-results/plots/noise.{png,pdf}.
+Reads results/noise_N{N}.csv (scripts/compare_noise.jl); writes
+results/plots/noise_N{N}.{png,pdf}. The first (level, range) setting in the
+file is drawn as a filled band, a second one as a wide orange outline.
 """
 import csv
 import os
+import sys
 from collections import defaultdict
 
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
+N = int(sys.argv[1]) if len(sys.argv) > 1 else 4
 RES, OUT = "results", os.path.join("results", "plots")
 os.makedirs(OUT, exist_ok=True)
 INK, INK2, GRID = "#191919", "#666666", "#e5e5e5"
-C_BAND, C_TRAJ = "#257de0", "#f47230"
+C_BAND, C_L2, C_TRAJ = "#257de0", "#f47230", "#00b894"
 plt.rcParams.update({
     "font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
     "ytick.color": INK2, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6,
     "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False,
 })
 
-data = defaultdict(lambda: defaultdict(list))
-meta = {}
-with open(os.path.join(RES, "noise_N4.csv")) as f:
+# data[noise][(level, range)][observable] -> rows
+data = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+pvals, configs = {}, []
+with open(os.path.join(RES, f"noise_N{N}.csv")) as f:
     for r in csv.DictReader(f):
-        data[r["noise"]][r["observable"]].append(r)
-        meta[r["noise"]] = (float(r["p"]), r["level"], r["range"])
+        cfg = (int(r["level"]), int(r["range"]))
+        data[r["noise"]][cfg][r["observable"]].append(r)
+        pvals[r["noise"]] = float(r["p"])
+        if cfg not in configs:
+            configs.append(cfg)
 
-INIT = {"Z2": -1.0, "Z2Z3": -1.0, "X2X3": 0.0}   # Néel state
-TEX = {"Z2": r"$\langle Z_2\rangle$", "Z2Z3": r"$\langle Z_2Z_3\rangle$", "X2X3": r"$\langle X_2X_3\rangle$"}
-noises = ["none", "depolarizing", "dephasing"]
-fig, axes = plt.subplots(3, 3, figsize=(12.5, 8.4), sharex=True, sharey=True, constrained_layout=True)
+c = N // 2
+OBS = [f"Z{c}", f"Z{c}Z{c+1}", f"X{c}X{c+1}"]
+INIT = {OBS[0]: 1.0 if c % 2 == 1 else -1.0, OBS[1]: -1.0, OBS[2]: 0.0}   # Néel state
+TEX = {OBS[0]: rf"$\langle Z_{c}\rangle$", OBS[1]: rf"$\langle Z_{c}Z_{c+1}\rangle$",
+       OBS[2]: rf"$\langle X_{c}X_{c+1}\rangle$"}
+noises = [n for n in ("none", "depolarizing", "dephasing") if n in data]
+
+
+def series(rows, key, init):
+    rows = sorted(rows, key=lambda r: int(r["layer"]))
+    return [0.0] + [float(r["time"]) for r in rows], [init] + [float(r[key]) for r in rows]
+
+
+fig, axes = plt.subplots(len(noises), 3, figsize=(12.5, 2.8 * len(noises)), sharex=True, sharey=True,
+                         constrained_layout=True, squeeze=False)
 for i, nz in enumerate(noises):
-    p, lvl, rng = meta[nz]
-    for j, ob in enumerate(["Z2", "Z2Z3", "X2X3"]):
+    for j, ob in enumerate(OBS):
         ax = axes[i, j]
-        rs = sorted(data[nz][ob], key=lambda r: int(r["layer"]))
-        t = [0.0] + [float(r["time"]) for r in rs]
-        g = lambda k, init: [init] + [float(r[k]) for r in rs]
-        lo, hi = g("lower", INIT[ob]), g("upper", INIT[ob])
-        ax.fill_between(t, lo, hi, color=C_BAND, alpha=0.22, lw=0)
-        ax.plot(t, lo, color=C_BAND, lw=1.2)
-        ax.plot(t, hi, color=C_BAND, lw=1.2)
-        ax.plot(t, g("density", INIT[ob]), "-", color=INK, lw=1.2, zorder=5)
-        ax.errorbar(t[1:], [float(r["traj_mean"]) for r in rs], yerr=[float(r["traj_se"]) for r in rs],
+        for k, cfg in enumerate(configs):
+            rows = data[nz][cfg][ob]
+            if not rows:
+                continue
+            t, lo = series(rows, "lower", INIT[ob])
+            _, hi = series(rows, "upper", INIT[ob])
+            if k == 0:
+                ax.fill_between(t, lo, hi, color=C_BAND, alpha=0.22, lw=0)
+                ax.plot(t, lo, color=C_BAND, lw=1.2)
+                ax.plot(t, hi, color=C_BAND, lw=1.2)
+            else:   # narrow band: wide halo behind the reference
+                ax.plot(t, lo, color=C_L2, lw=5, solid_capstyle="round")
+                ax.plot(t, hi, color=C_L2, lw=5, solid_capstyle="round")
+        rows = sorted(data[nz][configs[0]][ob], key=lambda r: int(r["layer"]))
+        t, dens = series(rows, "density", INIT[ob])
+        ax.plot(t, dens, "-", color=INK, lw=1.2, zorder=5)
+        ax.errorbar(t[1:], [float(r["traj_mean"]) for r in rows], yerr=[float(r["traj_se"]) for r in rows],
                     fmt="o", color=C_TRAJ, ms=3, lw=1.0, capsize=0, zorder=6)
         ax.set_ylim(-1.05, 1.05)
         if i == 0:
             ax.set_title(TEX[ob], loc="left", fontsize=10.5, color=INK)
-        if i == 2:
+        if i == len(noises) - 1:
             ax.set_xlabel(r"time $t$ ($dt = 0.25$, noise after each Trotter step)")
-    label = "no noise" if nz == "none" else f"{nz}\np = {p:g} per site and step"
+    label = "no noise" if nz == "none" else f"{nz}\np = {pvals[nz]:g} per site and step"
     axes[i, 0].set_ylabel(f"{label}\n\nexpectation value")
-handles = [Patch(facecolor=C_BAND, alpha=0.35, edgecolor=C_BAND, label=f"SDP level {lvl}, range {rng} (+ symmetries)"),
-           Line2D([], [], color=INK, lw=1.2, label="exact density matrix"),
-           Line2D([], [], color=C_TRAJ, marker="o", ms=3, ls="none", label="MPS trajectories (200), ± s.e.")]
+
+handles = [Patch(facecolor=C_BAND, alpha=0.35, edgecolor=C_BAND,
+                 label=f"SDP level {configs[0][0]}, range {configs[0][1]} (+ symmetries)")]
+for cfg in configs[1:2]:
+    handles.append(Line2D([], [], color=C_L2, lw=5, label=f"SDP level {cfg[0]}, range {cfg[1]} (+ symmetries)"))
+handles += [Line2D([], [], color=INK, lw=1.2, label="exact density matrix"),
+            Line2D([], [], color=C_TRAJ, marker="o", ms=3, ls="none", label="MPS trajectories (200), ± s.e.")]
 axes[0, 2].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
-fig.suptitle("SDP bounds for the noisy Trotter circuit, N = 4, Néel initial state (Mosek)",
+fig.suptitle(f"SDP bounds for the noisy Trotter circuit, N = {N}, Néel initial state (Mosek)",
              color=INK, fontsize=11, x=0.01, ha="left")
 for ext in ("png", "pdf"):
-    fig.savefig(os.path.join(OUT, f"noise.{ext}"), dpi=180)
-print("wrote", OUT)
+    fig.savefig(os.path.join(OUT, f"noise_N{N}.{ext}"), dpi=180)
+print("wrote", os.path.join(OUT, f"noise_N{N}.png"))

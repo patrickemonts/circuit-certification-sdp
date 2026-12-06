@@ -1,19 +1,19 @@
 # SDP bounds for the noisy Trotter circuit vs exact density matrix and MPS trajectories.
 #
-#   julia --project=. scripts/compare_noise.jl      (N = 4; writes results/noise_N4.csv)
+#   julia --project=. scripts/compare_noise.jl      (writes results/noise_N$N.csv)
 #
-# Environment: P (noise probability per site and Trotter step, 0.02), STEPS (8),
-# LEVEL (1), RANGE (3), NTRAJ (200).
+# Environment: N (4), P (noise probability per site and Trotter step, 0.02),
+# STEPS (8), CONFIGS (level:range pairs, default "1:N-1"), NTRAJ (200).
 
 using CircuitSDP
 using DelimitedFiles
 using Printf
 
-N, dt = 4, 0.25
+N = parse(Int, get(ENV, "N", "4"))
+dt = 0.25
 steps = parse(Int, get(ENV, "STEPS", "8"))
 p = parse(Float64, get(ENV, "P", "0.02"))
-level = parse(Int, get(ENV, "LEVEL", "1"))
-range = parse(Int, get(ENV, "RANGE", "3"))
+configs = [Tuple(parse.(Int, split(c, ":"))) for c in split(get(ENV, "CONFIGS", "1:$(N-1)"), ",")]
 ntraj = parse(Int, get(ENV, "NTRAJ", "200"))
 ψ0 = neel(N)
 c = N ÷ 2
@@ -28,9 +28,11 @@ for (name, noise) in models
     ρv = simulate_density(circ, ψ0, last.(obs))
     tm, ts = simulate_trajectories(circ, ψ0, last.(obs); ntraj)
     sym = default_symmetries(circ, ψ0)
+    for (level, range) in configs
+    tc = time()
     rel = relaxation(circ, ψ0; level, range)
-    @printf("\n== %s (p = %.3f): %d decaying/conserved invariants, %d annihilators; max |traj - ρ|/se = %.1f\n",
-            name, isempty(noise) ? 0.0 : p, length(sym.conserved), length(sym.annihilators),
+    @printf("\n== %s (p = %.3f), level %d, range %d: %d decaying/conserved invariants, %d annihilators; max |traj - ρ|/se = %.1f\n",
+            name, isempty(noise) ? 0.0 : p, level, range, length(sym.conserved), length(sym.annihilators),
             maximum(abs.(tm .- ρv) ./ max.(ts, 1e-12)))
     for t in 1:nlayers(circ), (k, (oname, O)) in enumerate(obs)
         lo, hi, st = bounds(rel, O, t)
@@ -39,7 +41,9 @@ for (name, noise) in models
                              t, circ.times[t+1], oname, ρv[t+1, k], tm[t+1, k], ts[t+1, k], lo, hi, flag)
         push!(rows, [name (isempty(noise) ? 0.0 : p) level range t circ.times[t+1] oname ρv[t+1, k] tm[t+1, k] ts[t+1, k] lo hi string(st)])
     end
+    @printf("   total %.0fs\n", time() - tc)
     flush(stdout)
+    writedlm("results/noise_N$N.csv", reduce(vcat, rows), ',')
+    end
 end
-writedlm("results/noise_N4.csv", reduce(vcat, rows), ',')
-println("\nwrote results/noise_N4.csv")
+println("\nwrote results/noise_N$N.csv")

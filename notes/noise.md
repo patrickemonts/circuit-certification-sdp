@@ -55,12 +55,37 @@ $$\langle P\rangle_t = \lambda_P\,\langle U^\dagger P U\rangle_{t-1}$$
 
 `scripts/compare_noise.jl`, plot from `scripts/plot_noise.py`:
 
-![SDP bounds with noise](../results/plots/noise.png)
+![SDP bounds with noise](../results/plots/noise_N4.png)
 
 - **Validity:** in all three cases the density-matrix value lies inside the band at every layer, and the trajectories (200) agree with the density matrix within 1.6 standard errors.
 - **Same widening as without noise:** the bands open in the same way as in the noiseless case; at level 1 noise does not make the problem easier or harder.
 - **New feature — the bound shrinks after each noise layer:** right after a noise layer, $|\langle P\rangle| \le \lambda_P$, because the dynamics constraint carries the factor $\lambda_P$. Under depolarizing noise the late-time band of $\langle Z_2Z_3\rangle$ is therefore $[-0.947, 0.947]$, where $0.947 = (1-\tfrac43 \cdot 0.02)^2$, instead of $[-1, 1]$. This produces the zig-zag in the plot. With stronger noise or longer circuits these factors compound and give non-trivial bounds even where the noiseless band is trivial.
 - **Dephasing keeps the $S^z_\text{tot}$ annihilator;** depolarizing only keeps the decaying total spins. At level 1 neither difference is visible in the bands.
+
+## Results (N = 6, 4 Trotter steps, p = 0.02, default symmetries)
+
+`N=6 STEPS=4 CONFIGS=1:5,2:1 julia --project=. scripts/compare_noise.jl`; plot: `.venv/bin/python scripts/plot_noise.py 6`. Runtime ≈ 20 min, almost all of it in the three level-2 sweeps (300–530 s each).
+
+![SDP bounds with noise, N = 6](../results/plots/noise_N6.png)
+
+Band width at t = 0.5 / 0.75 / 1.0:
+
+| | $\langle Z_3\rangle$ | $\langle Z_3Z_4\rangle$ | $\langle X_3X_4\rangle$ |
+|---|---|---|---|
+| level 1, no noise | 0.25 / 0.56 / 0.98 | 0.86 / 1.60 / 2.00 | 1.14 / 1.70 / 1.99 |
+| level 1, depolarizing | 0.28 / 0.64 / 1.09 | 1.06 / 1.77 / 2.00 | 1.34 / 1.83 / 2.00 |
+| level 2, range 1, no noise | 2e-9 / 1e-6 / 3e-5 | 1e-6 / 4e-5 / 4e-4 | 4e-6 / 9e-5 / 8e-4 |
+| level 2, range 1, dephasing | 6e-5 / 3e-3 / 0.018 | 8e-3 / 0.044 / 0.135 | 7e-3 / 0.036 / 0.108 |
+| level 2, range 1, depolarizing | 1e-3 / 0.014 / 0.057 | 0.020 / 0.094 / 0.245 | 0.023 / 0.100 / 0.252 |
+
+- **Validity:** the density matrix lies inside every band (largest violation 5e-10). Trajectories agree with the density matrix within 1.1 standard errors.
+- **Noise destroys the near-exactness of level 2.** Without noise the level-2 band is below 1e-3 up to t = 1. With p = 0.02 it grows to 0.1–0.25 for the correlators. Level 1 widens only slightly with noise.
+- **Likely mechanism:** in the pure case the true moment matrices are rank-deficient and sit on the boundary of the PSD cone. There, positivity pins the moments left free by open dynamics constraints almost completely. Noise makes the state mixed, which pushes the moment matrices into the interior of the cone, so positivity constrains the open moments much less.
+- **Strong symmetries help:** dephasing, which keeps the strong $S^z_\text{tot}$ symmetry and the annihilator constraint $S^z_\text{tot}\rho = 0$, gives bands about half as wide as depolarizing, which only keeps decaying total spins.
+- **Symmetries change little without noise at level 2** (e.g. 4.3e-4 → 4.2e-4 for ⟨Z₃Z₄⟩ at t = 1, relative to the earlier run without symmetries). They make the level-2 solve slower (532 s vs 308 s).
+- **Solver status:** Mosek reports `SLOW_PROGRESS` for 15 of 24 level-2 rows with noise and for 13 of 24 without noise; the values are nevertheless consistent with the reference.
+
+**Consequence.** Certifying noisy circuits needs either higher levels or constraints that use the structure of the noise. One option is to include the known purity decay, $\mathrm{tr}\rho_t^2$, which is not linear in the moments. Another is to bound the distance from the noiseless trajectory.
 
 ## Next steps
 
