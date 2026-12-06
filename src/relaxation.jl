@@ -59,6 +59,7 @@ struct CircuitRelaxation
     constraints::Vector{Convex.Constraint}
     closed::Vector{Int}                 # dynamics constraints imposed per layer
     open::Vector{Int}                   # strings of M(t) left unconstrained by dynamics
+    extra::Vector{Int}                  # conservation / annihilator / window rows per layer
 end
 
 """
@@ -73,6 +74,14 @@ Build the relaxation over the first `layers` circuit layers.
 - `windows` — optional function `t -> site range` restricting the generators
   of M(t) to a window (e.g. the backward light cone, see `lightcone_windows`).
 - `gens`   — optional function `t -> Vector{Pauli}` overriding all of the above.
+- `conserved` — observables Q with U†QU = Q for every layer (checked). Imposes
+  ⟨Q⟩_t = ⟨Q⟩_0 whenever all strings of Q are moments of M(t).
+- `annihilators` — conserved observables Q with Q|ψ0⟩ = 0 (checked through
+  ⟨Q²⟩_0 = 0). For a pure state Q|ψ_t⟩ = 0 at all t, which gives the
+  localizing constraints ⟨u Q⟩_t = 0 (real and imaginary part) for every
+  generator u, i.e. M(t) q = 0 for the coefficient vector q of Q.
+- `windows_on` — tuples (Q, center, ε) imposing |⟨Q⟩_t − center| ≤ ε at every
+  layer. Not checked: only valid if the true trajectory satisfies it.
 
 For every Pauli string P in M(t) the dynamics constraint
 y_t[P] = Σ_Q c_Q y_{t-1}[Q], with U† P U = Σ_Q c_Q Q, is imposed when every Q
@@ -81,8 +90,16 @@ fixes every string). Strings whose back-propagated operator leaves M(t-1) are
 only controlled by positivity.
 """
 function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int = circ.N - 1,
-                    layers::Int = nlayers(circ), windows = nothing, gens = nothing)
+                    layers::Int = nlayers(circ), windows = nothing, gens = nothing,
+                    conserved = Observable[], annihilators = Observable[],
+                    windows_on = Tuple{Observable,Float64,Float64}[])
     N = circ.N
+    for Q in vcat(conserved, annihilators), l in circ.layers[1:layers]
+        is_conserved(Q, l) || error("observable is not conserved by the circuit layers")
+    end
+    for Q in annihilators
+        abs(expectation_squared(ψ0, Q)) < 1e-10 || error("initial state is not annihilated by the observable")
+    end
     genfun = if gens !== nothing
         gens
     elseif windows !== nothing
@@ -102,6 +119,7 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
     cons = Convex.Constraint[]
     closed = zeros(Int, layers)
     open = zeros(Int, layers)
+    extra = zeros(Int, layers)
     backcache = Dict{Tuple{Int,Pauli},Dict{Pauli,Float64}}()
 
     for t in 1:layers
@@ -111,6 +129,36 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         push!(cons, y[t][b.index[IDENTITY]] == 1)
         # positivity of the (complex Hermitian) moment matrix via its real embedding
         push!(cons, reshape(b.A * y[t], 2n, 2n) ⪰ 0)
+
+        # linear functionals of y_t: rows (coefficients over b.strings)
+        linrow(terms) = sparsevec([b.index[R] for (_, R) in terms], [c for (c, _) in terms], length(b.strings))
+        has(Q) = all(haskey(b.index, P) for (_, P) in Q)
+        lin(Q) = sum(c * y[t][b.index[P]] for (c, P) in Q)
+        for Q in conserved
+            has(Q) || continue
+            push!(cons, lin(Q) == expectation(ψ0, Q))
+            extra[t] += 1
+        end
+        for (Q, center, ε) in windows_on
+            has(Q) || continue
+            push!(cons, lin(Q) <= center + ε)
+            push!(cons, lin(Q) >= center - ε)
+            extra[t] += 2
+        end
+        krows = SparseVector{Float64,Int}[]
+        for Q in annihilators, u in b.gens
+            prods = [(c, mul(u, P)...) for (c, P) in Q]
+            all(haskey(b.index, R) for (_, _, R) in prods) || continue
+            for part in (real, imag)
+                r = linrow([(c * part(ph), R) for (c, ph, R) in prods if part(ph) != 0])
+                nnz(dropzeros(r)) > 0 && push!(krows, r)
+            end
+        end
+        if !isempty(krows)
+            K = permutedims(reduce(hcat, krows))
+            push!(cons, K * y[t] == zeros(size(K, 1)))
+            extra[t] += size(K, 1)
+        end
 
         # dynamics
         rowsD = Int[]; colsD = Int[]
@@ -145,7 +193,7 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
             push!(cons, D * y[t] == E * y[t-1])
         end
     end
-    return CircuitRelaxation(circ, ψ0, bases, y, cons, closed, open)
+    return CircuitRelaxation(circ, ψ0, bases, y, cons, closed, open, extra)
 end
 
 """
@@ -235,5 +283,5 @@ function summary_stats(rel::CircuitRelaxation)
     return (layers = length(rel.bases),
             gens = [length(b) for b in rel.bases],
             strings = [length(b.strings) for b in rel.bases],
-            closed = rel.closed, open = rel.open)
+            closed = rel.closed, open = rel.open, extra = rel.extra)
 end

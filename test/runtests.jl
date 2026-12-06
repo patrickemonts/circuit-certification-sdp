@@ -93,3 +93,31 @@ end
     @test errs[3] < 1e-2
     @test errs[1] / errs[2] > 1.7 && errs[2] / errs[3] > 1.7   # first-order Trotter
 end
+
+@testset "conservation constraints" begin
+    N = 4
+    circ = trotter_heisenberg(N; dt = 0.25, steps = 2)
+    ψ0 = neel(N)
+    H = heisenberg_energy(N)
+    @test all(is_conserved(total_spin_squared(N), l) for l in circ.layers)
+    @test all(is_conserved(total_spin(N, a), l) for l in circ.layers for a in "XYZ")
+    @test !all(is_conserved(H, l) for l in circ.layers)
+    @test abs(expectation_squared(ψ0, total_spin(N, 'Z'))) < 1e-12
+    @test_throws ErrorException relaxation(circ, ψ0; conserved = [H])
+    @test_throws ErrorException relaxation(circ, ψ0; annihilators = [total_spin(N, 'X')])
+
+    obs = [observable(pauli(2 => 'Z')), observable(pauli(2 => 'Z', 3 => 'Z'))]
+    ex = simulate_exact(circ, ψ0, obs)
+    rel = relaxation(circ, ψ0; level = 1,
+                     conserved = Observable[total_spin_squared(N), (total_spin(N, a) for a in "XYZ")...],
+                     annihilators = [total_spin(N, 'Z')])
+    @test all(rel.extra .> 0)
+    for t in 1:nlayers(circ), (k, O) in enumerate(obs)
+        lo, hi, _ = bounds(rel, O, t; optimizer = OPT)
+        @test lo - 1e-6 ≤ ex[t+1, k] ≤ hi + 1e-6
+    end
+    # ⟨H⟩ = E0 excludes the true Trotter trajectory
+    rel = relaxation(circ, ψ0; level = 1, windows_on = [(H, expectation(ψ0, H), 0.0)])
+    _, _, st = bounds(rel, obs[1], 2; optimizer = OPT)
+    @test all(s -> s != CircuitSDP.Convex.MOI.OPTIMAL, st)
+end

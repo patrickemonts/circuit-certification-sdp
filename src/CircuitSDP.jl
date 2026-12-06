@@ -24,6 +24,7 @@ export Pauli, IDENTITY, pauli, label, sites, weight, diameter, mul, dense, monom
 export Observable, observable
 export Gate, Circuit, nlayers, heisenberg_gate, trotter_heisenberg, heisenberg
 export ProductState, neel, expectation, statevector
+export heisenberg_energy, total_spin, total_spin_squared, is_conserved, expectation_squared
 export MomentBasis, CircuitRelaxation, relaxation, lightcone_windows, bound, bounds
 export default_optimizer, mosek, scs, clarabel, summary_stats
 export simulate_exact, simulate_mps, simulate_continuous, heisenberg_hamiltonian

@@ -136,3 +136,47 @@ function bloch_vector_state(r::NTuple{3,Float64})
     φ = atan(r[2], r[1])
     return ComplexF64[cos(θ / 2), cis(φ) * sin(θ / 2)]
 end
+
+# ---------------------------------------------------------------------------
+# Observables of the Heisenberg chain and its symmetries (S = σ/2)
+
+"""H = J Σ_j S_j·S_{j+1} (open chain) as an Observable."""
+heisenberg_energy(N::Int; J = 1.0) =
+    Observable([(J / 4, pauli(j => c, j + 1 => c)) for j in 1:N-1 for c in "XYZ"])
+
+"""Total spin component S^a_tot = ½ Σ_j σ^a_j, a ∈ 'X','Y','Z'."""
+total_spin(N::Int, a::Char) = Observable([(0.5, pauli(j => a)) for j in 1:N])
+
+"""Total spin squared S² = 3N/4 + ½ Σ_{i<j} σ_i·σ_j."""
+total_spin_squared(N::Int) =
+    Observable(vcat([(3N / 4, IDENTITY)],
+                    [(0.5, pauli(i => c, j => c)) for i in 1:N for j in i+1:N for c in "XYZ"]))
+
+"""Q as a Dict Pauli => coefficient (merging repeated strings)."""
+function todict(Q::Observable)
+    d = Dict{Pauli,Float64}()
+    for (c, P) in Q
+        d[P] = get(d, P, 0.0) + c
+    end
+    return filter!(kv -> abs(kv[2]) > 1e-13, d)
+end
+
+"""Whether U† Q U = Q for the unitary of `layer`."""
+function is_conserved(Q::Observable, layer::Vector{Gate}; tol = 1e-10)
+    out = Dict{Pauli,Float64}()
+    for (c, P) in Q, (R, v) in heisenberg(P, layer)
+        out[R] = get(out, R, 0.0) + c * v
+    end
+    q = todict(Q)
+    return all(abs(get(out, R, 0.0) - get(q, R, 0.0)) < tol for R in union(keys(out), keys(q)))
+end
+
+"""⟨Q²⟩ in the product state; zero iff Q|ψ⟩ = 0 for Hermitian Q."""
+function expectation_squared(ψ::ProductState, Q::Observable)
+    acc = 0.0 + 0.0im
+    for (c1, P1) in Q, (c2, P2) in Q
+        ph, R = mul(P1, P2)
+        acc += c1 * c2 * ph * expectation(ψ, R)
+    end
+    return real(acc)
+end

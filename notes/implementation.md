@@ -95,6 +95,40 @@ Widths below 1e-6 are shown at 1e-6 (exact to solver precision).
 7. **The bounds certify the circuit, not the continuous dynamics.** At the ends of full Trotter steps, the circuit deviates from $e^{-iHt}$ by up to 0.05–0.07 at N = 4 (t ≤ 2) and up to 0.045 at N = 6 (t ≤ 1); a test confirms first-order convergence in $dt$. The level-2 bands are far narrower than this, so the continuous curve lies outside them at almost every full step. To bound the true evolution, the Trotter error has to be added (e.g. a commutator bound per step), or a smaller $dt$ / higher-order Trotter circuit has to be used.
 8. **Cost.** At N = 4, level 1 needs about 0.5 s per bound and the full 16-layer sweep about 25 s. At N = 6, level 2, range 1 needs about 10–20 s per bound over 8 layers. Each bound re-solves the whole program over all layers, and Convex reformulates it every time.
 
+## Energy and conservation laws (pure case)
+
+Scripts: `scripts/energy.jl`, `scripts/conservation.jl`, plots from `scripts/plot_energy.py`. N = 4 throughout.
+
+**Energy along the circuit.** The Trotter circuit does **not** conserve $\langle H\rangle$. Only $H_\text{even}$ is invariant under an even layer and only $H_\text{odd}$ under an odd layer. At dt = 0.25 the drift reaches 0.026 by t = 2 (with $E_0 = -0.75$). It oscillates, its envelope grows slowly with t, and it converges at first order in dt: the maximum over t ≤ 2 is 2.6e-2, 9.7e-3, 4.0e-3, 1.8e-3, 8.4e-4 for dt = 0.25 … 0.0156.
+
+![Energy drift](../results/plots/energy.png)
+
+**What the circuit conserves exactly.** Each gate is $a\,\mathbb 1 + b\,\mathrm{SWAP}$ and therefore SU(2) invariant. So $S^{x,y,z}_\text{tot}$ and $S^2$ are conserved to machine precision. `is_conserved(Q, layer)` checks $U^\dagger QU = Q$ in the Pauli basis.
+
+**Constraint types added to `relaxation`:**
+
+- `conserved = [Q…]` — $\langle Q\rangle_t = \langle Q\rangle_0$ at every layer where all strings of Q are moments. Valid only for exact invariants; this is checked, so passing $H$ raises an error.
+- `annihilators = [Q…]` — **pure case only.** If the conserved Q annihilates the initial state, it annihilates the state at every t, so $\langle uQ\rangle_t = 0$ for every generator u, i.e. $M(t)\,q = 0$. The Néel state has $S^z_\text{tot}|\psi\rangle = 0$. The condition $\langle Q^2\rangle_0 = 0$ is checked.
+- `windows_on = [(Q, c, ε)…]` — $|\langle Q\rangle_t - c| \le ε$, unchecked.
+
+**Can energy be a constraint?** For the circuit, not as an equality: $\langle H\rangle_t = E_0$ makes the program **infeasible**. Layer 1 is fixed exactly by the product state, and there $\langle H\rangle_1 \ne E_0$; a test covers this. Energy is a valid equality only for the continuous-time problem. For the circuit it can enter as a window $|\langle H\rangle_t - E_0| \le ε(dt, t)$, but ε must be a rigorous Trotter-error bound. A crude norm bound $2\|H\|\,\|U_\text{Trot}^n - e^{-iHt}\| \lesssim 2\|H\|\, n\,\tfrac{dt^2}{2}\|[H_\text{e},H_\text{o}]\|$ is roughly an order of magnitude looser than the observed drift. A tight commutator-based bound on the energy drift is an open task.
+
+**Effect on the bounds** (N = 4, level 1, dt = 0.25; band width at t = 0.5 / 1.0):
+
+| constraints | $Z_2$ | $Z_2Z_3$ | $X_2X_3$ |
+|---|---|---|---|
+| dynamics + positivity | 0.25 / 0.94 | 0.56 / 1.83 | 0.73 / 1.87 |
+| + SU(2) invariants, $S^z_\text{tot}\lvert\psi\rangle = 0$ | 0.25 / 0.92 | 0.45 / 1.39 | 0.70 / 1.84 |
+| + $\lvert\langle H\rangle - E_0\rvert \le 0.03$ (not rigorous) | 0.25 / 0.94 | 0.56 / 1.83 | 0.61 / 1.81 |
+| + both | 0.25 / 0.92 | 0.45 / 1.38 | 0.54 / 1.77 |
+
+![Conservation constraints](../results/plots/conservation.png)
+
+- **Symmetries** narrow $\langle Z_2Z_3\rangle$ by about 25 % and $\langle X_2X_3\rangle$ and $\langle Z_2\rangle$ by a few percent. They are exact and essentially free (25 extra linear rows per layer).
+- **The energy window** helps only $\langle X_2X_3\rangle$ (≈ 15 % at early times). This is plausible: at level 1, $H$ is the only constraint coupling the XX and YY correlators of different bonds.
+- **Neither stops the widening:** at level 1 all bands still become trivial by t ≈ 1.25–1.5. The constraints shift the curves; they do not change the qualitative behaviour. All exact values stay inside all bands.
+- **What symmetry is really useful for** is reducing cost: block-diagonalising $M(t)$ by $S^z_\text{tot}$ charge, as in Scheer's approach. This is not implemented yet; the constraints above only add rows.
+
 ## Observations and next steps
 
 - Test level 2 and 3 non-trivially without leaving N ≤ 4. For example, use level 2 with range 0 (no nearest-neighbour pairs), or the light-cone windows with margin 0, so that the moment set is not complete.
