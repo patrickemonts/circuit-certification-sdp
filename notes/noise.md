@@ -28,7 +28,7 @@ $$\langle P\rangle_t = \lambda_P\,\langle U^\dagger P U\rangle_{t-1}$$
 
 ## Do the symmetries survive?
 
-`scripts/noise_symmetries.jl` (N = 4, p = 0.05 per site and step). Two notions apply:
+`julia --project=. scripts/noise_symmetries.jl --N 4 --steps 8 --p 0.05` (the defaults). Two notions apply:
 
 - **Weak / eigen-operator:** $U^\dagger\mathcal E^\dagger(Q)U = \lambda Q$ for every layer (`layer_eigenvalue`). If λ = 1, ⟨Q⟩ is conserved. If λ < 1, ⟨Q⟩ decays by a **known factor**, $\langle Q\rangle_t = \lambda^{n}\langle Q\rangle_0$, which is still an exact linear constraint.
 - **Strong:** the gates and **every Kraus Pauli** commute with Q (`is_strongly_conserved`). Only then is $Q\rho = 0$ preserved, which is what the annihilator constraint $M(t)\,q = 0$ needs. For example, $S^z_\text{tot}\rho = 0$ for the Néel state.
@@ -53,7 +53,7 @@ $$\langle P\rangle_t = \lambda_P\,\langle U^\dagger P U\rangle_{t-1}$$
 
 ## Results (N = 4, level 1, range 3, default symmetries, p = 0.02)
 
-`scripts/compare_noise.jl`, plot from `scripts/plot_noise.py`:
+`julia --project=. scripts/compare_noise.jl --no-prenoise` (N = 4, 8 steps, p = 0.02 are the defaults), plot from `.venv/bin/python scripts/plot_noise.py 4`. These runs predate the pre-noise positivity constraint, hence `--no-prenoise`:
 
 ![SDP bounds with noise](../results/plots/noise_N4.png)
 
@@ -64,7 +64,7 @@ $$\langle P\rangle_t = \lambda_P\,\langle U^\dagger P U\rangle_{t-1}$$
 
 ## Results (N = 6, 4 Trotter steps, p = 0.02, default symmetries)
 
-`N=6 STEPS=4 CONFIGS=1:5,2:1 julia --project=. scripts/compare_noise.jl`; plot: `.venv/bin/python scripts/plot_noise.py 6`. Runtime ≈ 20 min, almost all of it in the three level-2 sweeps (300–530 s each).
+`julia --project=. scripts/compare_noise.jl --N 6 --steps 4 --configs 1:5,2:1 --no-prenoise` (made before the pre-noise constraint existed); plot: `.venv/bin/python scripts/plot_noise.py 6`. Runtime ≈ 20 min, almost all of it in the three level-2 sweeps (300–530 s each).
 
 ![SDP bounds with noise, N = 6](../results/plots/noise_N6.png)
 

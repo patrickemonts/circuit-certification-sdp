@@ -1,6 +1,6 @@
 # Which symmetries of the Heisenberg Trotter circuit survive Pauli noise?
 #
-#   julia --project=. scripts/noise_symmetries.jl
+#   julia --project=. scripts/noise_symmetries.jl --N 4 --steps 8 --p 0.05
 #
 # For each noise model (applied after every Trotter step) and each candidate
 # Q ∈ {S^x_tot, S^y_tot, S^z_tot, W = Σ_{i<j} σ_i·σ_j, S²}:
@@ -13,8 +13,18 @@
 
 using CircuitSDP
 using Printf
+include(joinpath(@__DIR__, "cli.jl"))
 
-N, dt, steps, p = 4, 0.25, 8, 0.05
+s = cli_settings("Which symmetries of the Heisenberg Trotter circuit survive Pauli noise (with density-matrix check)?")
+add_circuit_args!(s; N = 4, steps = 8)
+@add_arg_table! s begin
+    "--p"
+        help = "noise probability per site (per bond for 2-qubit noise) and Trotter step"
+        arg_type = Float64
+        default = 0.05
+end
+args = parse_cli(s)
+N, dt, steps, p = args[:N], args[:dt], args[:steps], args[:p]
 models = [("none", PauliChannel[]),
           ("depolarizing", depolarizing(N, p)),
           ("dephasing (Z)", dephasing(N, p)),
