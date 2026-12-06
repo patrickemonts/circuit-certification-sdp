@@ -1,0 +1,138 @@
+# Two-qubit gate circuits and their Heisenberg-picture action on Pauli strings.
+
+"""
+A two-qubit gate on `sites = (i, j)`. `U` is written in the basis
+kron(site i, site j). `rules[4a + b + 1]` lists the expansion
+U† (σ_a ⊗ σ_b) U = Σ coef σ_c ⊗ σ_d as tuples `(c, d, coef)`.
+"""
+struct Gate
+    sites::Tuple{Int,Int}
+    U::Matrix{ComplexF64}
+    rules::Vector{Vector{Tuple{Int,Int,Float64}}}
+end
+
+function Gate(i::Int, j::Int, U::AbstractMatrix; tol = 1e-13)
+    U = Matrix{ComplexF64}(U)
+    rules = [Tuple{Int,Int,Float64}[] for _ in 1:16]
+    for a in 0:3, b in 0:3
+        conj_ab = U' * kron(SIGMA[a+1], SIGMA[b+1]) * U
+        for c in 0:3, d in 0:3
+            coef = tr(kron(SIGMA[c+1], SIGMA[d+1]) * conj_ab) / 4
+            @assert abs(imag(coef)) < 1e-10 "Heisenberg coefficients must be real"
+            abs(coef) > tol && push!(rules[4a+b+1], (c, d, real(coef)))
+        end
+    end
+    return Gate((i, j), U, rules)
+end
+
+"""
+A circuit on `N` qubits. Each layer is a list of gates on disjoint sites;
+layer t maps the state at step t-1 to step t. `times[t+1]` is the physical
+time reached after layer t (for Trotter circuits).
+"""
+struct Circuit
+    N::Int
+    layers::Vector{Vector{Gate}}
+    times::Vector{Float64}
+end
+
+nlayers(c::Circuit) = length(c.layers)
+
+const XX = kron(SIGMA[2], SIGMA[2])
+const YY = kron(SIGMA[3], SIGMA[3])
+const ZZ = kron(SIGMA[4], SIGMA[4])
+
+"""Two-site Heisenberg propagator exp(-i τ J S_i·S_j) with S = σ/2."""
+heisenberg_gate(τ, J) = exp(-im * τ * J / 4 * (XX + YY + ZZ))
+
+"""
+    trotter_heisenberg(N; J = 1.0, dt = 0.1, steps = 10, split = :brick)
+
+First-order Trotter circuit for the open Heisenberg chain
+H = J Σ_j S_j · S_{j+1}. One Trotter step is a layer of gates on bonds
+(1,2), (3,4), … followed by a layer on bonds (2,3), (4,5), ….
+
+`split = :brick` makes each brickwork sublayer a circuit layer (two layers
+per Trotter step). `split = :gate` makes every gate its own layer, which gives
+more intermediate moment matrices and lets more dynamics constraints close.
+"""
+function trotter_heisenberg(N::Int; J = 1.0, dt = 0.1, steps = 10, split = :brick)
+    U = heisenberg_gate(dt, J)
+    even = [Gate(i, i + 1, U) for i in 1:2:N-1]
+    odd = [Gate(i, i + 1, U) for i in 2:2:N-1]
+    layers = Vector{Vector{Gate}}()
+    times = [0.0]
+    for s in 1:steps
+        for (k, sub) in enumerate((even, odd))
+            isempty(sub) && continue
+            if split == :brick
+                push!(layers, sub)
+                push!(times, (s - 1) * dt + (k == 1 ? dt / 2 : dt))
+            elseif split == :gate
+                for (m, g) in enumerate(sub)
+                    push!(layers, [g])
+                    # only the last gate of the Trotter step reaches t = s·dt
+                    frac = (k - 1 + m / length(sub)) / 2
+                    push!(times, (s - 1 + frac) * dt)
+                end
+            else
+                error("split must be :brick or :gate")
+            end
+        end
+    end
+    return Circuit(N, layers, times)
+end
+
+"""
+    heisenberg(P, layer) -> Dict{Pauli,Float64}
+
+Expansion of U† P U in Pauli strings for the layer unitary U, so that
+⟨P⟩ after the layer equals Σ_Q c_Q ⟨Q⟩ before it.
+"""
+function heisenberg(P::Pauli, layer::Vector{Gate}; tol = 1e-13)
+    terms = Dict{Pauli,Float64}(P => 1.0)
+    for g in layer
+        i, j = g.sites
+        # gates in a layer act on disjoint sites, so the original P decides
+        code(P, i) == 0 && code(P, j) == 0 && continue
+        new = Dict{Pauli,Float64}()
+        for (Q, c) in terms
+            for (cc, dd, coef) in g.rules[4code(Q, i)+code(Q, j)+1]
+                R = setcode(setcode(Q, i, cc), j, dd)
+                new[R] = get(new, R, 0.0) + c * coef
+            end
+        end
+        terms = new
+    end
+    filter!(kv -> abs(kv[2]) > tol, terms)
+    return terms
+end
+
+# ---------------------------------------------------------------------------
+# Pure product states
+
+"""Pure product state given by unit Bloch vectors (r_x, r_y, r_z) per site."""
+struct ProductState
+    bloch::Vector{NTuple{3,Float64}}
+end
+
+neel(N::Int) = ProductState([(0.0, 0.0, isodd(i) ? 1.0 : -1.0) for i in 1:N])
+
+"""⟨P⟩ in the product state."""
+function expectation(ψ::ProductState, P::Pauli)
+    v = 1.0
+    for i in sites(P)
+        v *= ψ.bloch[i][code(P, i)]
+        v == 0 && return 0.0
+    end
+    return v
+end
+
+expectation(ψ::ProductState, O::Observable) = sum(c * expectation(ψ, P) for (c, P) in O)
+
+"""Single-qubit state vector (amplitudes of |0⟩, |1⟩) with Bloch vector r."""
+function bloch_vector_state(r::NTuple{3,Float64})
+    θ = acos(clamp(r[3], -1, 1))
+    φ = atan(r[2], r[1])
+    return ComplexF64[cos(θ / 2), cis(φ) * sin(θ / 2)]
+end

@@ -1,0 +1,239 @@
+# The layered moment-matrix relaxation of notes/setup.md, built with Convex.jl.
+#
+# Variables: for every layer t = 1..L a real vector y_t with one entry per Pauli
+# string appearing in M(t), y_t[P] = ⟨P⟩ after layer t. Pauli strings are
+# Hermitian, so these are real, and M(t)_{uv} = ⟨u v⟩ = phase(u,v) y_t[P(u,v)].
+# Layer 0 is the known product state and enters as constants.
+
+"""
+Index data for one moment matrix: generators, the Pauli strings that appear
+as entries, and the sparse map from y to the real embedding
+[Re M  -Im M; Im M  Re M] (vectorised column-major).
+"""
+struct MomentBasis
+    gens::Vector{Pauli}
+    strings::Vector{Pauli}
+    index::Dict{Pauli,Int}
+    A::SparseMatrixCSC{Float64,Int}
+end
+
+function MomentBasis(gens::Vector{Pauli})
+    n = length(gens)
+    index = Dict{Pauli,Int}()
+    strings = Pauli[]
+    I = Int[]; J = Int[]; V = Float64[]
+    dim = 2n
+    vecidx(r, c) = r + (c - 1) * dim
+    for l in 1:n, k in 1:n
+        ph, P = mul(gens[k], gens[l])
+        idx = get!(index, P) do
+            push!(strings, P)
+            length(strings)
+        end
+        re, im_ = real(ph), imag(ph)
+        if re != 0
+            push!(I, vecidx(k, l)); push!(J, idx); push!(V, re)
+            push!(I, vecidx(k + n, l + n)); push!(J, idx); push!(V, re)
+        end
+        if im_ != 0
+            push!(I, vecidx(k + n, l)); push!(J, idx); push!(V, im_)
+            push!(I, vecidx(k, l + n)); push!(J, idx); push!(V, -im_)
+        end
+    end
+    A = sparse(I, J, V, dim * dim, length(strings))
+    return MomentBasis(gens, strings, index, A)
+end
+
+Base.length(b::MomentBasis) = length(b.gens)
+
+"""
+The relaxation for a fixed circuit and initial state. `constraints` holds the
+normalisation, PSD and dynamics constraints of all layers; objectives are added
+per solve by `bound`.
+"""
+struct CircuitRelaxation
+    circuit::Circuit
+    state::ProductState
+    bases::Vector{MomentBasis}          # bases[t] for layer t = 1..L
+    y::Vector{Convex.Variable}
+    constraints::Vector{Convex.Constraint}
+    closed::Vector{Int}                 # dynamics constraints imposed per layer
+    open::Vector{Int}                   # strings of M(t) left unconstrained by dynamics
+end
+
+"""
+    relaxation(circuit, ψ0; level = 1, range = N - 1, layers = nlayers(circuit),
+               windows = nothing, gens = nothing)
+
+Build the relaxation over the first `layers` circuit layers.
+
+- `level`  — NPA level: generators are Pauli strings of weight ≤ `level`.
+- `range`  — generators spanning more than `range` sites (last − first) are
+  dropped, which removes monomials that cover a large part of the system.
+- `windows` — optional function `t -> site range` restricting the generators
+  of M(t) to a window (e.g. the backward light cone, see `lightcone_windows`).
+- `gens`   — optional function `t -> Vector{Pauli}` overriding all of the above.
+
+For every Pauli string P in M(t) the dynamics constraint
+y_t[P] = Σ_Q c_Q y_{t-1}[Q], with U† P U = Σ_Q c_Q Q, is imposed when every Q
+is available at layer t-1 (always true for t = 1, where the product state
+fixes every string). Strings whose back-propagated operator leaves M(t-1) are
+only controlled by positivity.
+"""
+function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int = circ.N - 1,
+                    layers::Int = nlayers(circ), windows = nothing, gens = nothing)
+    N = circ.N
+    genfun = if gens !== nothing
+        gens
+    elseif windows !== nothing
+        t -> monomials(N, level; range, window = windows(t))
+    else
+        g = monomials(N, level; range)
+        t -> g
+    end
+    bases = MomentBasis[]
+    cache = Dict{Vector{Pauli},MomentBasis}()
+    for t in 1:layers
+        g = genfun(t)
+        push!(bases, get!(() -> MomentBasis(g), cache, g))
+    end
+
+    y = [Convex.Variable(length(b.strings)) for b in bases]
+    cons = Convex.Constraint[]
+    closed = zeros(Int, layers)
+    open = zeros(Int, layers)
+    backcache = Dict{Tuple{Int,Pauli},Dict{Pauli,Float64}}()
+
+    for t in 1:layers
+        b = bases[t]
+        n = length(b)
+        # normalisation ⟨I⟩ = 1
+        push!(cons, y[t][b.index[IDENTITY]] == 1)
+        # positivity of the (complex Hermitian) moment matrix via its real embedding
+        push!(cons, reshape(b.A * y[t], 2n, 2n) ⪰ 0)
+
+        # dynamics
+        rowsD = Int[]; colsD = Int[]
+        rowsE = Int[]; colsE = Int[]; valsE = Float64[]
+        rhs = Float64[]
+        layer = circ.layers[t]
+        for (k, P) in enumerate(b.strings)
+            P == IDENTITY && continue
+            back = get!(() -> heisenberg(P, layer), backcache, (t, P))
+            if t == 1
+                push!(rowsD, length(rhs) + 1); push!(colsD, k)
+                push!(rhs, sum(c * expectation(ψ0, Q) for (Q, c) in back; init = 0.0))
+            else
+                prev = bases[t-1].index
+                all(haskey(prev, Q) for Q in keys(back)) || (open[t] += 1; continue)
+                r = length(rhs) + 1
+                push!(rhs, 0.0)
+                push!(rowsD, r); push!(colsD, k)
+                for (Q, c) in back
+                    push!(rowsE, r); push!(colsE, prev[Q]); push!(valsE, c)
+                end
+            end
+        end
+        m = length(rhs)
+        closed[t] = m
+        m == 0 && continue
+        D = sparse(rowsD, colsD, ones(length(rowsD)), m, length(b.strings))
+        if t == 1
+            push!(cons, D * y[t] == rhs)
+        else
+            E = sparse(rowsE, colsE, valsE, m, length(bases[t-1].strings))
+            push!(cons, D * y[t] == E * y[t-1])
+        end
+    end
+    return CircuitRelaxation(circ, ψ0, bases, y, cons, closed, open)
+end
+
+"""
+    lightcone_windows(circuit, O, T; margin = 0)
+
+Site windows for M(t), t = 1..T, covering the backward light cone of the
+observable `O` measured after layer T: the support of O widened by one site
+per remaining layer (each two-qubit layer grows supports by at most one site
+on each side) plus `margin`.
+"""
+function lightcone_windows(circ::Circuit, O::Observable, T::Int; margin::Int = 0)
+    s = reduce(vcat, (sites(P) for (_, P) in O))
+    lo, hi = minimum(s), maximum(s)
+    return t -> max(1, lo - margin - (T - t)):min(circ.N, hi + margin + (T - t))
+end
+
+"""
+    bound(rel, O, t; sense = :max, optimizer) -> (value, status)
+
+Maximise (`sense = :max`) or minimise ⟨O⟩ after layer t subject to all
+constraints of the relaxation. Later layers stay in the program: the dynamics
+is invertible, so positivity at later layers also constrains earlier ones.
+"""
+function bound(rel::CircuitRelaxation, O::Observable, t::Int; sense = :max,
+               optimizer = default_optimizer(), silent = true)
+    t == 0 && return (expectation(rel.state, O), :EXACT)
+    b = rel.bases[t]
+    for (_, P) in O
+        haskey(b.index, P) || error("observable term $P is not an entry of M($t); raise level/range")
+    end
+    obj = sum(c * rel.y[t][b.index[P]] for (c, P) in O)
+    prob = sense == :max ? Convex.maximize(obj, rel.constraints) :
+           Convex.minimize(obj, rel.constraints)
+    Convex.solve!(prob, optimizer; silent)
+    return (prob.optval, prob.status)
+end
+
+"""Lower and upper bound on ⟨O⟩ after layer t."""
+function bounds(rel::CircuitRelaxation, O::Observable, t::Int; kwargs...)
+    lo, s1 = bound(rel, O, t; sense = :min, kwargs...)
+    hi, s2 = bound(rel, O, t; sense = :max, kwargs...)
+    return (lo, hi, (s1, s2))
+end
+
+"""
+    default_optimizer()
+
+Solver chosen by the environment variable `SOLVER` (default `mosek`):
+
+- `mosek`    — Mosek applied to the dual problem (`mosek()`).
+- `scs`      — SCS, first-order, no licence needed (`scs()`).
+- `clarabel` — Clarabel; only usable for small moment matrices.
+"""
+function default_optimizer()
+    s = lowercase(get(ENV, "SOLVER", "mosek"))
+    s == "mosek" && return mosek()
+    s == "scs" && return scs()
+    s == "clarabel" && return clarabel()
+    error("unknown SOLVER=$s")
+end
+
+_attrs(kwargs) = (string(k) => v for (k, v) in kwargs)
+
+"""
+Mosek on the dualised problem. Convex.jl writes `reshape(A*y) ⪰ 0`, which Mosek
+would receive as a slack PSD matrix with one equality per matrix entry. The
+dual has the PSD matrix as variable and one equality per moment y_P, which is
+the cheap form for moment relaxations.
+"""
+mosek(; kwargs...) = Dualization.dual_optimizer(
+    Convex.MOI.OptimizerWithAttributes(MosekTools.Optimizer, _attrs(kwargs)...))
+
+"""SCS with tightened tolerances (default 1e-7)."""
+scs(; eps = 1e-7, kwargs...) = Convex.MOI.OptimizerWithAttributes(SCS.Optimizer,
+    "eps_abs" => eps, "eps_rel" => eps, _attrs(kwargs)...)
+
+"""
+Clarabel with chordal decomposition switched off (its PSD completion fails on
+the moment-matrix sparsity pattern in Clarabel v0.11). Clarabel factorises a
+dense block of size n(n+1)/2 per n×n PSD cone, so keep n ≲ 50.
+"""
+clarabel(; kwargs...) = Convex.MOI.OptimizerWithAttributes(Clarabel.Optimizer,
+    "chordal_decomposition_enable" => false, _attrs(kwargs)...)
+
+"""Size summary of a relaxation."""
+function summary_stats(rel::CircuitRelaxation)
+    return (layers = length(rel.bases),
+            gens = [length(b) for b in rel.bases],
+            strings = [length(b.strings) for b in rel.bases],
+            closed = rel.closed, open = rel.open)
+end

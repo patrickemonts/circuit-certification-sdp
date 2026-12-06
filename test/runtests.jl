@@ -1,0 +1,81 @@
+using CircuitSDP
+using Test
+using LinearAlgebra
+
+
+const OPT = scs()   # tests run without a Mosek licence
+
+@testset "Pauli algebra" begin
+    N = 3
+    for p in monomials(N, 3), q in monomials(N, 3)
+        ph, r = mul(p, q)
+        @test dense(p, N) * dense(q, N) ≈ ph * dense(r, N)
+    end
+    @test diameter(pauli(2 => 'X', 5 => 'Z')) == 3
+    @test length(monomials(4, 2)) == 1 + 12 + 6 * 9
+    @test length(monomials(4, 2; range = 1)) == 1 + 12 + 3 * 9
+end
+
+@testset "Heisenberg picture" begin
+    N = 3
+    circ = trotter_heisenberg(N; dt = 0.3, steps = 1)
+    layer = circ.layers[1]
+    Ufull = kron(layer[1].U, Matrix(I, 2, 2))
+    for P in monomials(N, 3)
+        lhs = Ufull' * dense(P, N) * Ufull
+        rhs = sum(c * dense(Q, N) for (Q, c) in heisenberg(P, layer))
+        @test lhs ≈ rhs
+    end
+    # a non-symmetric gate checks the site ordering
+    Ug = exp(-im * 0.7 * kron(CircuitSDP.SIGMA[2], CircuitSDP.SIGMA[4]))
+    g = Gate(1, 2, Ug)
+    for P in monomials(2, 2)
+        @test Ug' * dense(P, 2) * Ug ≈ sum(c * dense(Q, 2) for (Q, c) in heisenberg(P, [g]))
+    end
+end
+
+@testset "simulators agree" begin
+    N = 5
+    ψ0 = ProductState([(sin(0.3k) * cos(k), sin(0.3k) * sin(k), cos(0.3k)) for k in 1:N])
+    # non-symmetric gates to catch index-order mistakes in the MPS code
+    Ug = exp(-im * 0.4 * (kron(CircuitSDP.SIGMA[2], CircuitSDP.SIGMA[4]) +
+                          0.3 * kron(CircuitSDP.SIGMA[3], CircuitSDP.SIGMA[1])))
+    layers = [[Gate(1, 2, Ug), Gate(3, 4, Ug)], [Gate(2, 3, Ug), Gate(4, 5, Ug)]]
+    circ = Circuit(N, repeat(layers, 3), collect(0.0:6.0))
+    obs = [observable(pauli(k => c)) for k in 1:N for c in "XYZ"]
+    push!(obs, observable(pauli(2 => 'X', 3 => 'Y')))
+    ex = simulate_exact(circ, ψ0, obs)
+    mp, _ = simulate_mps(circ, ψ0, obs)
+    @test ex ≈ mp atol = 1e-8
+    # dense check of the product state
+    v = statevector(ψ0)
+    @test all(expectation(v, O) ≈ expectation(ψ0, O) for O in obs)
+end
+
+@testset "relaxation" begin
+    # full NPA level with no range cut: the relaxation is exact
+    N = 3
+    circ = trotter_heisenberg(N; dt = 0.4, steps = 2)
+    ψ0 = neel(N)
+    O = observable(pauli(2 => 'Z'))
+    ex = simulate_exact(circ, ψ0, [O])
+    rel = relaxation(circ, ψ0; level = 3)
+    @test all(rel.open .== 0)
+    for t in 1:nlayers(circ)
+        lo, hi, _ = bounds(rel, O, t; optimizer = OPT)
+        @test lo ≈ ex[t+1] atol = 1e-4
+        @test hi ≈ ex[t+1] atol = 1e-4
+    end
+
+    # truncated relaxation: the exact value lies in the band
+    N = 4
+    circ = trotter_heisenberg(N; dt = 0.25, steps = 3)
+    ψ0 = neel(N)
+    obs = [observable(pauli(2 => 'Z')), observable(pauli(2 => 'Z', 3 => 'Z'))]
+    ex = simulate_exact(circ, ψ0, obs)
+    rel = relaxation(circ, ψ0; level = 1)
+    for t in 1:nlayers(circ), (k, O) in enumerate(obs)
+        lo, hi, _ = bounds(rel, O, t; optimizer = OPT)
+        @test lo - 1e-6 ≤ ex[t+1, k] ≤ hi + 1e-6
+    end
+end
