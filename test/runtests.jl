@@ -189,3 +189,24 @@ end
     @test_throws ErrorException relaxation(trotter_heisenberg(4; steps = 1, noise = depolarizing(4, 0.1)), neel(4);
                                            symmetries = false, annihilators = [total_spin(4, 'Z')])
 end
+
+@testset "pre-noise positivity" begin
+    N = 4
+    obs = [observable(pauli(2 => 'Z')), observable(pauli(2 => 'Z', 3 => 'Z'))]
+    circ = trotter_heisenberg(N; dt = 0.25, steps = 3, noise = depolarizing(N, 0.1))
+    ex = simulate_density(circ, neel(N), obs)
+    with = relaxation(circ, neel(N); level = 1)
+    without = relaxation(circ, neel(N); level = 1, prenoise_psd = false)
+    @test summary_stats(with).prenoise_blocks == 3          # one per Trotter step
+    @test summary_stats(without).prenoise_blocks == 0
+    for t in 1:nlayers(circ), (k, O) in enumerate(obs)
+        lo, hi, _ = bounds(with, O, t; optimizer = OPT)
+        lo0, hi0, _ = bounds(without, O, t; optimizer = OPT)
+        @test lo - 1e-6 ≤ ex[t+1, k] ≤ hi + 1e-6             # still valid
+        @test lo ≥ lo0 - 1e-5 && hi ≤ hi0 + 1e-5             # never looser
+    end
+    # λ_P = 0 (fully depolarizing single-site channel) is rejected
+    c0 = trotter_heisenberg(N; dt = 0.25, steps = 1, noise = depolarizing(N, 0.75))
+    @test_throws ErrorException relaxation(c0, neel(N); level = 1)
+    @test relaxation(c0, neel(N); level = 1, prenoise_psd = false) isa CircuitRelaxation
+end

@@ -60,6 +60,7 @@ struct CircuitRelaxation
     closed::Vector{Int}                 # dynamics constraints imposed per layer
     open::Vector{Int}                   # strings of M(t) left unconstrained by dynamics
     extra::Vector{Int}                  # conservation / annihilator / window rows per layer
+    prenoise::BitVector                 # layers with a pre-noise PSD block
 end
 
 """
@@ -87,6 +88,12 @@ Build the relaxation over the first `layers` circuit layers.
   Qρ_t = 0 at all t, which gives the localizing constraints ⟨u Q⟩_t = 0 (real
   and imaginary part) for every generator u, i.e. M(t) q = 0 for the
   coefficient vector q of Q.
+- `prenoise_psd` — if true (default), for every layer t followed by Pauli
+  noise also require the moment matrix of the state *before* the noise,
+  σ_t = U ρ_{t-1} U†, to be PSD. Its moments are y_t[P] / λ_P, because the
+  channel only rescales Pauli strings, so this is one more linear matrix
+  inequality on y_t. It states that ρ_t lies in the image of the channel and
+  is not implied by positivity of the truncated M(t) and M(t-1).
 - `windows_on` — tuples (Q, center, ε) imposing |⟨Q⟩_t − center| ≤ ε at every
   layer. Not checked: only valid if the true trajectory satisfies it. Off by
   default; e.g. an energy window |⟨H⟩ − E0| ≤ ε is NOT rigorous for a Trotter
@@ -100,7 +107,7 @@ only controlled by positivity.
 """
 function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int = circ.N - 1,
                     layers::Int = nlayers(circ), windows = nothing, gens = nothing,
-                    symmetries::Bool = true,
+                    symmetries::Bool = true, prenoise_psd::Bool = true,
                     conserved = Observable[], annihilators = Observable[],
                     windows_on = Tuple{Observable,Float64,Float64}[])
     N = circ.N
@@ -141,6 +148,7 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
     closed = zeros(Int, layers)
     open = zeros(Int, layers)
     extra = zeros(Int, layers)
+    prenoise = falses(layers)
     backcache = Dict{Tuple{Int,Pauli},Dict{Pauli,Float64}}()
 
     for t in 1:layers
@@ -150,6 +158,13 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         push!(cons, y[t][b.index[IDENTITY]] == 1)
         # positivity of the (complex Hermitian) moment matrix via its real embedding
         push!(cons, reshape(b.A * y[t], 2n, 2n) ⪰ 0)
+        # positivity of the pre-noise state: moments y_t[P] / λ_P
+        if prenoise_psd && !isempty(circ.noise[t])
+            λ = [noise_factor(circ.noise[t], P) for P in b.strings]
+            minimum(λ) > 1e-12 || error("pre-noise positivity needs λ_P > 0 for all moments (layer $t)")
+            push!(cons, reshape(b.A * Diagonal(1 ./ λ) * y[t], 2n, 2n) ⪰ 0)
+            prenoise[t] = true
+        end
 
         # linear functionals of y_t: rows (coefficients over b.strings)
         linrow(terms) = sparsevec([b.index[R] for (_, R) in terms], [c for (c, _) in terms], length(b.strings))
@@ -214,7 +229,7 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
             push!(cons, D * y[t] == E * y[t-1])
         end
     end
-    return CircuitRelaxation(circ, ψ0, bases, y, cons, closed, open, extra)
+    return CircuitRelaxation(circ, ψ0, bases, y, cons, closed, open, extra, prenoise)
 end
 
 """
@@ -325,5 +340,6 @@ function summary_stats(rel::CircuitRelaxation)
     return (layers = length(rel.bases),
             gens = [length(b) for b in rel.bases],
             strings = [length(b.strings) for b in rel.bases],
-            closed = rel.closed, open = rel.open, extra = rel.extra)
+            closed = rel.closed, open = rel.open, extra = rel.extra,
+            prenoise_blocks = count(rel.prenoise))
 end

@@ -87,6 +87,41 @@ Band width at t = 0.5 / 0.75 / 1.0:
 
 **Consequence.** Certifying noisy circuits needs either higher levels or constraints that use the structure of the noise. One option is to include the known purity decay, $\mathrm{tr}\rho_t^2$, which is not linear in the moments. Another is to bound the distance from the noiseless trajectory.
 
+## Noise-specific constraints
+
+### Implemented: positivity of the pre-noise state (`prenoise_psd = true`, default)
+
+**Idea.** The state after a noisy layer is $\rho_t = \mathcal E(\sigma_t)$, where $\sigma_t = U\rho_{t-1}U^\dagger$ is a valid state. A Pauli channel only rescales Pauli strings, so the moments of $\sigma_t$ are $\tilde y_t[P] = y_t[P]/\lambda_P$. The moment matrix built from them, with the same generators as $M(t)$, must be PSD:
+
+$$\tilde M(t)_{uv} = \phi_{uv}\, y_t[P_{uv}]/\lambda_{P_{uv}} \succeq 0 .$$
+
+This is one extra linear matrix inequality per noisy layer, still linear in $y_t$. It expresses that $\rho_t$ lies in the image of the channel. It is **not** implied by positivity of the truncated $M(t)$ and $M(t-1)$: the generators $u$ at layer t correspond to $U^\dagger u U$ at layer t−1, which are not in the truncated set. Under depolarizing noise it excludes moment patterns that are "too pure" to have been produced by the channel.
+
+**Implementation.** In `relaxation`: `reshape(A * Diagonal(1 ./ λ) * y_t) ⪰ 0` for every layer with noise. It requires $\lambda_P > 0$ for all moments (otherwise an error is raised; e.g. single-site depolarizing with p = 3/4 has $\lambda = 0$). `summary_stats(rel).prenoise_blocks` counts the extra blocks. It is on by default because it is rigorous; `prenoise_psd = false` switches it off.
+
+**Tests.** The density matrix stays inside the band, and the band is never looser than without the constraint (N = 4, depolarizing p = 0.1).
+
+**First results** (N = 4, level 1, depolarizing, 4 Trotter steps; band width without → with):
+
+| | p = 0.02 | p = 0.1 |
+|---|---|---|
+| $\langle Z_2Z_3\rangle$, layer 4 | 0.672 → 0.596 | 0.859 → 0.674 |
+| $\langle Z_2\rangle$, layer 8 | 1.038 → 1.011 | 1.193 → 1.036 |
+| $\langle X_2X_3\rangle$, layer 6 | 1.461 → 1.448 | 1.401 → 1.353 |
+
+- **The gain grows with noise strength,** as expected: stronger noise means a smaller channel image.
+- **Correlators that are already trivial** (band = $\pm\lambda^2$) do not improve at level 1.
+- **Open question:** whether the constraint recovers part of the lost level-2 tightness at N = 6, which is where noise did the most damage. Not run yet. The N = 6, t ≤ 5 run that was started before this change does not include it.
+
+### Further options (not implemented)
+
+1. **Split off the error-free part.** For local Pauli noise, $\rho_t = w_t\,\rho^\text{ideal}_t + (1-w_t)\,\rho^\text{err}_t$ with $w_t = (1-p)^{N\cdot\text{steps}}$, the probability that no error occurred. Use two coupled sets of moment matrices with $y = w\,y^\text{ideal} + (1-w)\,y^\text{err}$: $y^\text{ideal}$ gets the noiseless dynamics, including the pure-state annihilators and the near-exact level-2 behaviour; $y^\text{err}$ gets positivity and the decaying symmetries. This is linear and valid, but useful only while $w_t$ is not small (p = 0.02, N = 6: $w \approx 0.62$ after 4 steps, $0.09$ after 20). It can be refined by splitting by the number of errors.
+2. **Lower bound on mixedness.** For global depolarizing, $\rho \succeq q\,\mathbb 1/2^N$, i.e. $M(t) \succeq q\,M_{\mathbb 1}$ with $M_{\mathbb 1}$ the moment matrix of the maximally mixed state; a linear matrix inequality. For local noise the pre-noise positivity above is the exact analogue.
+3. **Purity / contraction.** Unital Pauli noise never increases purity and contracts the Pauli vector, $|y_t[P]| \le \lambda_P |\tilde y_t[P]|$ (already implied by pre-noise positivity). The global statement $\sum_P \langle P\rangle^2 = 2^N\,\mathrm{tr}\rho^2 \le \dots$ is a convex (second-order cone) constraint but needs all Pauli strings, so it is not local. Local purities are not monotone, because gates can increase them, so they need care.
+4. **Symmetries** (already implemented): decaying invariants $\langle Q\rangle_t = \lambda^n\langle Q\rangle_0$, and annihilators for strong symmetries (e.g. $S^z_\text{tot}\rho = 0$ under dephasing).
+5. **Long-time / steady-state constraints.** At long times the state approaches the fixed point of the noise ($\mathbb 1/2^N$ for depolarizing). Steady-state constraints in the style of Mortimer et al. could bound the approach.
+6. **Uncertain noise rates.** In experiments p is itself estimated from data. Treat λ as an interval and require the constraints for all λ in it (robust SDP), possibly together with measured expectation values with shot-noise confidence intervals (Mortimer, Zambrano et al.).
+
 ## Next steps
 
 - **More useful level:** at N = 4, level 2 (range 1) is exact even with noise, because all strings are moments. Test level 2 with a smaller operator set (range 0, light-cone windows) to see whether noise changes how fast the band widens.
