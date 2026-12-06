@@ -16,7 +16,20 @@ Julia package `CircuitSDP` (in `src/`) implementing the discrete-layer program o
 | `scripts/compare_exact.jl` | SDP bounds vs exact simulation (default N = 4) |
 | `scripts/compare_itensor.jl` | SDP bounds vs MPS (default N = 4) |
 
-Run: `julia --project=. test/runtests.jl`, `julia --project=. scripts/compare_itensor.jl` (Mosek by default, `SOLVER=scs` without licence).
+Run: `julia --project=. test/runtests.jl`. All data-producing scripts take command-line options (`--help` lists them; shared handling in `scripts/cli.jl`), e.g. `julia --project=. scripts/compare_itensor.jl --N 4 --steps 4 --configs 1:3,2:1` (Mosek by default, `--solver scs` without licence).
+
+Commands that produced the committed data:
+
+| data | command |
+|---|---|
+| `results/exact_N4_brick_mosek.csv` | `scripts/compare_exact.jl --steps 8 --no-symmetries` |
+| `results/exact_N4_gate_mosek.csv` | `scripts/compare_exact.jl --steps 8 --split gate --configs 1:3 --no-symmetries` |
+| `results/itensor_N6_full_mosek.csv` | `scripts/compare_itensor.jl --N 6 --steps 4 --configs 1:5,2:1 --no-symmetries` |
+| `results/continuous_N4.csv`, `_N6.csv` | `scripts/continuous.jl --N 4 --tmax 2.0`, `--N 6 --tmax 1.0` |
+| `results/energy_N4.csv` | `scripts/energy.jl` |
+| `results/conservation_N4.csv` | `scripts/conservation.jl` |
+
+(`--no-symmetries` reproduces runs made before symmetries became the default.)
 
 ## Model and circuit
 
@@ -55,12 +68,12 @@ $M(t)_{kl} = \phi_{kl}\, y_t[P_{kl}]$. The algebra constraints $\mathrm{tr}(A_iM
 - Mosek often ends with `SLOW_PROGRESS` instead of `OPTIMAL`. A likely cause is that the feasible set has no strictly feasible point: once enough dynamics constraints close, the moments are fixed to those of a pure state, whose moment matrices are singular. The values agree with SCS and with the exact result to ~1e-5, but the solver status is stored with every bound and should be checked.
 - `scs()` (first-order, tolerance 1e-7) is the licence-free fallback.
 - Clarabel is unsuitable beyond small matrices: it factorises a dense $n(n+1)/2$ block per $n\times n$ PSD cone (a 128×128 moment matrix already takes minutes per iteration). Its chordal decomposition also crashes on these sparsity patterns (v0.11), so `clarabel()` switches it off.
-- Select with `SOLVER=mosek|scs|clarabel`.
+- Select with `--solver mosek|scs|clarabel` in the scripts, `optimizer_by_name(name)` in code (`default_optimizer()` still reads the `SOLVER` environment variable for interactive use).
 - Bounds are floating-point solver outputs, not rigorous yet (see Naceur et al. in setup.md).
 
 ## Results
 
-These runs were made before symmetries became the default, i.e. with dynamics + positivity only (`SYMMETRIES=0` reproduces them). Setup for all runs: $J = 1$, $dt = 0.25$, Néel initial state, brickwork layers (two per Trotter step), observables on the central bond $c = N/2$: $\langle Z_c\rangle$, $\langle Z_cZ_{c+1}\rangle$, $\langle X_cX_{c+1}\rangle$. Solver: Mosek (dualised). Raw data in `results/*.csv` and `results/*.log`.
+These runs were made before symmetries became the default, i.e. with dynamics + positivity only (`--no-symmetries` reproduces them). Setup for all runs: $J = 1$, $dt = 0.25$, Néel initial state, brickwork layers (two per Trotter step), observables on the central bond $c = N/2$: $\langle Z_c\rangle$, $\langle Z_cZ_{c+1}\rangle$, $\langle X_cX_{c+1}\rangle$. Solver: Mosek (dualised). Raw data in `results/*.csv` and `results/*.log`.
 
 **Validity.** In every run, the exact value (N = 4) or the MPS value (N = 6) lies inside the SDP band. The largest violation is 4e-10, at solver precision. MPS and exact simulation agree to 2e-15 at N = 6.
 
@@ -106,7 +119,7 @@ Scripts: `scripts/energy.jl`, `scripts/conservation.jl`, plots from `scripts/plo
 
 **What the circuit conserves exactly.** Each gate is $a\,\mathbb 1 + b\,\mathrm{SWAP}$ and therefore SU(2) invariant. So $S^{x,y,z}_\text{tot}$ and $S^2$ are conserved to machine precision. `is_conserved(Q, layer)` checks $U^\dagger QU = Q$ in the Pauli basis.
 
-**Defaults.** `relaxation(...; symmetries = true)` is the default. It adds the exact constraints found by `default_symmetries`: $S^{x,y,z}_\text{tot}$ and $S^2$ for every invariant the circuit conserves, and the annihilator constraint for each $S^a_\text{tot}$ with $S^a_\text{tot}|\psi_0\rangle = 0$. Circuits without these symmetries simply get fewer constraints. The **energy window is off by default** because it is not rigorous; it can only be requested explicitly through `windows_on`. `symmetries = false` (scripts: `SYMMETRIES=0`) recovers the plain program.
+**Defaults.** `relaxation(...; symmetries = true)` is the default. It adds the exact constraints found by `default_symmetries`: $S^{x,y,z}_\text{tot}$ and $S^2$ for every invariant the circuit conserves, and the annihilator constraint for each $S^a_\text{tot}$ with $S^a_\text{tot}|\psi_0\rangle = 0$. Circuits without these symmetries simply get fewer constraints. The **energy window is off by default** because it is not rigorous; it can only be requested explicitly through `windows_on`. `symmetries = false` (scripts: `--no-symmetries`) recovers the plain program.
 
 **Constraint types added to `relaxation`:**
 

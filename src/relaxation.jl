@@ -304,12 +304,15 @@ Solver chosen by the environment variable `SOLVER` (default `mosek`):
 - `scs`      — SCS, first-order, no licence needed (`scs()`).
 - `clarabel` — Clarabel; only usable for small moment matrices.
 """
-function default_optimizer()
-    s = lowercase(get(ENV, "SOLVER", "mosek"))
+default_optimizer() = optimizer_by_name(get(ENV, "SOLVER", "mosek"))
+
+"""Optimizer from its name: \"mosek\" (dualised), \"scs\" or \"clarabel\"."""
+function optimizer_by_name(name::AbstractString)
+    s = lowercase(name)
     s == "mosek" && return mosek()
     s == "scs" && return scs()
     s == "clarabel" && return clarabel()
-    error("unknown SOLVER=$s")
+    error("unknown solver $name (mosek, scs, clarabel)")
 end
 
 _attrs(kwargs) = (string(k) => v for (k, v) in kwargs)

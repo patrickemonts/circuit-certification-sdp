@@ -31,7 +31,7 @@ export PauliChannel, anticommute, fidelity, noise_factor, pauli_channel, local_p
 export depolarizing, dephasing, bitflip, depolarizing2
 export isnoisy, backpropagate, layer_eigenvalue, is_strongly_conserved
 export MomentBasis, CircuitRelaxation, relaxation, lightcone_windows, bound, bounds
-export default_optimizer, mosek, scs, clarabel, summary_stats, default_symmetries
+export default_optimizer, optimizer_by_name, mosek, scs, clarabel, summary_stats, default_symmetries
 export simulate_exact, simulate_mps, simulate_continuous, heisenberg_hamiltonian
 export simulate_density, simulate_trajectories
 
