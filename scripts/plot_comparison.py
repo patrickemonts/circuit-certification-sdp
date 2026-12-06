@@ -19,6 +19,7 @@ os.makedirs(OUT, exist_ok=True)
 
 # categorical slots 1-3 of the reference palette (fixed order)
 C_L1, C_L2, C_GATE = "#257de0", "#f47230", "#00b894"
+C_CONT = "#6a4ce2"   # violet: continuous-time evolution
 INK, INK2, GRID = "#191919", "#666666", "#e5e5e5"
 
 plt.rcParams.update({
@@ -52,6 +53,14 @@ def with_t0(rows, key, t0_value):
 n4 = load(os.path.join(RES, "exact_N4_brick_mosek.csv"))
 n4g = load(os.path.join(RES, "exact_N4_gate_mosek.csv"))
 n6 = load(os.path.join(RES, "itensor_N6_full_mosek.csv"))
+
+def load_continuous(N):
+    with open(os.path.join(RES, f"continuous_N{N}.csv")) as f:
+        rows = list(csv.DictReader(f))
+    return {k: [float(r[k]) for r in rows] for k in rows[0]}
+
+
+cont = {N: load_continuous(N) for N in (4, 6)}
 
 OBS = {4: ["Z2", "Z2Z3", "X2X3"], 6: ["Z3", "Z3Z4", "X3X4"]}
 TEX = {"Z2": r"$\langle Z_2\rangle$", "Z2Z3": r"$\langle Z_2Z_3\rangle$", "X2X3": r"$\langle X_2X_3\rangle$",
@@ -93,6 +102,7 @@ for row, (N, data, refkey, reflabel) in enumerate([(4, n4, "exact", "ED"), (6, n
         if N == 6:
             t, ed = with_t0(ref_rows, "exact", t0)
             ax.plot(t, ed, "x", color="#ffffff", ms=3.5, mew=1.0, zorder=6)
+        ax.plot(cont[N]["time"], cont[N][name], color=C_CONT, lw=1.6, zorder=7)
         ax.set_ylim(-1.05, 1.05)
         ax.set_title(f"N = {N}:  {TEX[name]}", color=INK, fontsize=10, loc="left")
         if j == 0:
@@ -105,13 +115,14 @@ for row, (N, data, refkey, reflabel) in enumerate([(4, n4, "exact", "ED"), (6, n
         handles.append(Line2D([], [], color=C_GATE, ls="--", label="SDP level 1, one gate per layer"))
     handles.append(Line2D([], [], color=C_L2, lw=5, label=f"SDP level {l2[0]}, range {l2[1]} (band ≲ line width)"))
     if N == 4:
-        handles.append(Line2D([], [], color=INK, marker="o", ms=3.2, label="ED"))
+        handles.append(Line2D([], [], color=INK, marker="o", ms=3.2, label="ED, Trotter circuit"))
     else:
         handles.append(Line2D([], [], color=INK, marker="o", ms=3.2, label="MPS (ITensor)"))
-        handles.append(Line2D([], [], color=INK, marker="x", mfc="none", ls="none", ms=5, label="ED (white × on MPS)"))
+        handles.append(Line2D([], [], color=INK, marker="x", mfc="none", ls="none", ms=5, label="ED, Trotter circuit (white ×)"))
+    handles.append(Line2D([], [], color=C_CONT, lw=1.6, label="ED, continuous time (no Trotter error)"))
     axes[row, 2].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
 
-fig.suptitle("SDP bounds on the Trotterised Heisenberg chain from a Néel state (Mosek)",
+fig.suptitle("SDP bounds on the Trotter circuit (dt = 0.25) of the Heisenberg chain from a Néel state (Mosek)",
              color=INK, fontsize=11, x=0.01, ha="left")
 for ext in ("png", "pdf"):
     fig.savefig(os.path.join(OUT, f"bounds.{ext}"), dpi=180)

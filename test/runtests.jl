@@ -79,3 +79,17 @@ end
         @test lo - 1e-6 ≤ ex[t+1, k] ≤ hi + 1e-6
     end
 end
+
+@testset "continuous-time limit" begin
+    N = 4
+    ψ0 = neel(N)
+    obs = [observable(pauli(2 => 'Z')), observable(pauli(2 => 'X', 3 => 'X'))]
+    T = 1.0
+    cont = simulate_continuous(N, ψ0, obs, [T])
+    errs = map((0.05, 0.025, 0.0125)) do dt
+        circ = trotter_heisenberg(N; dt, steps = round(Int, T / dt))
+        maximum(abs.(simulate_exact(circ, ψ0, obs)[end, :] .- cont[1, :]))
+    end
+    @test errs[3] < 1e-2
+    @test errs[1] / errs[2] > 1.7 && errs[2] / errs[3] > 1.7   # first-order Trotter
+end

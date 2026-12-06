@@ -67,7 +67,7 @@ Setup for all runs: $J = 1$, $dt = 0.25$, Néel initial state, brickwork layers 
 
 ![SDP bounds vs ED and MPS](../results/plots/bounds.png)
 
-Blue: level-1 band. Green dashed: level 1 with one gate per layer (N = 4). Orange: level-2, range-1 band, drawn as a wide line because it is narrower than the line width. Black: ED (N = 4) or MPS (N = 6), with ED as white crosses on the MPS points.
+Blue: level-1 band. Green dashed: level 1 with one gate per layer (N = 4). Orange: level-2, range-1 band, drawn as a wide line because it is narrower than the line width. Black: ED (N = 4) or MPS (N = 6), with ED as white crosses on the MPS points. Violet: exact continuous-time evolution $e^{-iHt}$ (`scripts/continuous.jl`, `simulate_continuous`), i.e. the $dt\to0$ limit without Trotter error.
 
 ![Band widths](../results/plots/widths.png)
 
@@ -92,7 +92,8 @@ Widths below 1e-6 are shown at 1e-6 (exact to solver precision).
 4. **At N = 6, level 2 with range 1 is nearly tight up to t = 1,** with width below 1e-3, even though 41 % of the dynamics constraints are open. Here positivity does real work: it pins the unconstrained moments almost completely. This is the most encouraging result so far, and it should be checked at longer times and in a case where level 2 is not close to complete.
 5. **Splitting the circuit gate by gate does not help at level 1.** The N = 4 bands agree with the brickwork split at equal times to about 1e-3, while 50 % more moment matrices are needed.
 6. **Some rows repeat.** $\langle Z_cZ_{c+1}\rangle$ and $\langle X_cX_{c+1}\rangle$ on the bond acted on by the second sublayer do not change under that sublayer. The Heisenberg gate is $a\,\mathbb 1 + b\,\mathrm{SWAP}$ and these operators are swap-symmetric, so they are conserved, and both the exact values and the bounds repeat.
-7. **Cost.** At N = 4, level 1 needs about 0.5 s per bound and the full 16-layer sweep about 25 s. At N = 6, level 2, range 1 needs about 10–20 s per bound over 8 layers. Each bound re-solves the whole program over all layers, and Convex reformulates it every time.
+7. **The bounds certify the circuit, not the continuous dynamics.** At the ends of full Trotter steps, the circuit deviates from $e^{-iHt}$ by up to 0.05–0.07 at N = 4 (t ≤ 2) and up to 0.045 at N = 6 (t ≤ 1); a test confirms first-order convergence in $dt$. The level-2 bands are far narrower than this, so the continuous curve lies outside them at almost every full step. To bound the true evolution, the Trotter error has to be added (e.g. a commutator bound per step), or a smaller $dt$ / higher-order Trotter circuit has to be used.
+8. **Cost.** At N = 4, level 1 needs about 0.5 s per bound and the full 16-layer sweep about 25 s. At N = 6, level 2, range 1 needs about 10–20 s per bound over 8 layers. Each bound re-solves the whole program over all layers, and Convex reformulates it every time.
 
 ## Observations and next steps
 

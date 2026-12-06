@@ -106,3 +106,44 @@ function simulate_mps(circ::Circuit, ψ0::ProductState, obs::Vector{Observable};
     end
     return out, chi
 end
+
+# ---------------------------------------------------------------------------
+# Continuous-time evolution (no Trotter error)
+
+"""Matrix of the Pauli string `P` in the state-vector basis (site k = bit k-1)."""
+function pauli_matrix(P::Pauli, N::Int)
+    d = 2^N
+    M = zeros(ComplexF64, d, d)
+    iy = im^count_ones(P.x & P.z)
+    for b in 0:d-1
+        s = isodd(count_ones(UInt64(b) & P.z)) ? -1 : 1
+        M[(b⊻P.x)+1, b+1] = iy * s
+    end
+    return M
+end
+
+"""Dense H = J Σ_j S_j·S_{j+1} (open chain, S = σ/2) in the state-vector basis."""
+function heisenberg_hamiltonian(N::Int; J = 1.0)
+    H = zeros(ComplexF64, 2^N, 2^N)
+    for j in 1:N-1, c in ('X', 'Y', 'Z')
+        H .+= (J / 4) .* pauli_matrix(pauli(j => c, j + 1 => c), N)
+    end
+    return Hermitian(H)
+end
+
+"""
+    simulate_continuous(N, ψ0, observables, times; J = 1.0)
+
+⟨O_k⟩ at each time in `times` (rows) under exp(-iHt), the dt → 0 limit of the
+Trotter circuit.
+"""
+function simulate_continuous(N::Int, ψ0::ProductState, obs::Vector{Observable}, times; J = 1.0)
+    E, V = eigen(heisenberg_hamiltonian(N; J))
+    c0 = V' * statevector(ψ0)
+    out = zeros(length(times), length(obs))
+    for (i, t) in enumerate(times)
+        v = V * (cis.(-E .* t) .* c0)
+        out[i, :] = [expectation(v, O) for O in obs]
+    end
+    return out
+end
