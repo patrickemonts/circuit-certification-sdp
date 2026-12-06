@@ -34,7 +34,12 @@ struct Circuit
     N::Int
     layers::Vector{Vector{Gate}}
     times::Vector{Float64}
+    noise::Vector{Vector{PauliChannel}}   # Pauli channels applied after layer t
 end
+
+Circuit(N, layers, times) = Circuit(N, layers, times, [PauliChannel[] for _ in layers])
+
+isnoisy(c::Circuit) = any(!isempty, c.noise)
 
 nlayers(c::Circuit) = length(c.layers)
 
@@ -55,8 +60,13 @@ H = J Σ_j S_j · S_{j+1}. One Trotter step is a layer of gates on bonds
 `split = :brick` makes each brickwork sublayer a circuit layer (two layers
 per Trotter step). `split = :gate` makes every gate its own layer, which gives
 more intermediate moment matrices and lets more dynamics constraints close.
+
+`noise` is a list of Pauli channels (e.g. `depolarizing(N, p)`) applied after
+every Trotter step (`noise_after = :step`, the default) or after every layer
+(`noise_after = :layer`).
 """
-function trotter_heisenberg(N::Int; J = 1.0, dt = 0.1, steps = 10, split = :brick)
+function trotter_heisenberg(N::Int; J = 1.0, dt = 0.1, steps = 10, split = :brick,
+                            noise = PauliChannel[], noise_after = :step)
     U = heisenberg_gate(dt, J)
     even = [Gate(i, i + 1, U) for i in 1:2:N-1]
     odd = [Gate(i, i + 1, U) for i in 2:2:N-1]
@@ -80,7 +90,11 @@ function trotter_heisenberg(N::Int; J = 1.0, dt = 0.1, steps = 10, split = :bric
             end
         end
     end
-    return Circuit(N, layers, times)
+    perstep = length(layers) ÷ steps
+    attach(t) = noise_after == :layer || (noise_after == :step && t % perstep == 0)
+    noise_after in (:step, :layer) || error("noise_after must be :step or :layer")
+    noisevec = [attach(t) ? Vector{PauliChannel}(noise) : PauliChannel[] for t in eachindex(layers)]
+    return Circuit(N, layers, times, noisevec)
 end
 
 """
@@ -106,6 +120,20 @@ function heisenberg(P::Pauli, layer::Vector{Gate}; tol = 1e-13)
     end
     filter!(kv -> abs(kv[2]) > tol, terms)
     return terms
+end
+
+"""
+    backpropagate(circuit, t, P) -> Dict{Pauli,Float64}
+
+Heisenberg image of P through layer t including its noise:
+⟨P⟩_t = ⟨U† E†(P) U⟩_{t-1} = λ_P ⟨U† P U⟩_{t-1}, since Pauli channels act
+diagonally (E†(P) = λ_P P).
+"""
+function backpropagate(circ::Circuit, t::Int, P::Pauli)
+    back = heisenberg(P, circ.layers[t])
+    λ = noise_factor(circ.noise[t], P)
+    λ == 1 && return back
+    return Dict(Q => λ * c for (Q, c) in back)
 end
 
 # ---------------------------------------------------------------------------
@@ -170,6 +198,40 @@ function is_conserved(Q::Observable, layer::Vector{Gate}; tol = 1e-10)
     q = todict(Q)
     return all(abs(get(out, R, 0.0) - get(q, R, 0.0)) < tol for R in union(keys(out), keys(q)))
 end
+
+"""
+    layer_eigenvalue(Q, circuit, t; tol) -> λ or nothing
+
+If the noisy layer t maps Q to a multiple of itself in the Heisenberg picture,
+U† E†(Q) U = λ Q, return λ (then ⟨Q⟩_t = λ ⟨Q⟩_{t-1}); otherwise `nothing`.
+λ = 1 means Q is conserved (weak symmetry).
+"""
+function layer_eigenvalue(Q::Observable, circ::Circuit, t::Int; tol = 1e-10)
+    out = Dict{Pauli,Float64}()
+    for (c, P) in Q, (R, v) in backpropagate(circ, t, P)
+        out[R] = get(out, R, 0.0) + c * v
+    end
+    q = todict(Q)
+    isempty(q) && return nothing
+    P0, c0 = first(q)
+    λ = get(out, P0, 0.0) / c0
+    ok = all(abs(get(out, R, 0.0) - λ * get(q, R, 0.0)) < tol for R in union(keys(out), keys(q)))
+    return ok ? λ : nothing
+end
+
+"""
+Whether Q is a strong symmetry of layer t: the gates conserve Q and every Kraus
+Pauli of the noise commutes with Q (K Q K = Q). Then Q|ψ⟩ = 0, or more
+generally Qρ = 0, is preserved by the layer.
+"""
+function is_strongly_conserved(Q::Observable, circ::Circuit, t::Int)
+    is_conserved(Q, circ.layers[t]) || return false
+    q = todict(Q)
+    return all(!anticommute(K, P) for ch in circ.noise[t] for K in ch.paulis for P in keys(q))
+end
+
+"""Pair part of S²: W = Σ_{i<j} σ_i·σ_j = 2 S² - 3N/2."""
+spin_pairs(N::Int) = Observable([(1.0, pauli(i => c, j => c)) for i in 1:N for j in i+1:N for c in "XYZ"])
 
 """⟨Q²⟩ in the product state; zero iff Q|ψ⟩ = 0 for Hermitian Q."""
 function expectation_squared(ψ::ProductState, Q::Observable)

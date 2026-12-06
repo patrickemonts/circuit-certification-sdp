@@ -126,7 +126,7 @@ end
     N = 4
     circ = trotter_heisenberg(N; dt = 0.25, steps = 2)
     sym = default_symmetries(circ, neel(N))
-    @test length(sym.conserved) == 4            # S^x, S^y, S^z, S²
+    @test length(sym.conserved) == 4            # S^x, S^y, S^z, W
     @test length(sym.annihilators) == 1         # S^z_tot |Néel⟩ = 0
     @test all(relaxation(circ, neel(N); level = 1).extra .> 0)
     @test all(relaxation(circ, neel(N); level = 1, symmetries = false).extra .== 0)
@@ -135,4 +135,57 @@ end
     c2 = Circuit(N, [[Gate(1, 2, Ug), Gate(3, 4, Ug)]], [0.0, 1.0])
     s2 = default_symmetries(c2, neel(N))
     @test length(s2.conserved) == 1 && length(s2.annihilators) == 1
+end
+
+@testset "Pauli noise" begin
+    # channel transfer eigenvalues against dense matrices
+    N = 2
+    ch = PauliChannel([pauli(1 => 'X'), pauli(1 => 'Z', 2 => 'Y')], [0.1, 0.07])
+    for P in monomials(N, 2)
+        Pm = dense(P, N)
+        img = (1 - 0.17) * Pm + 0.1 * dense(pauli(1 => 'X'), N) * Pm * dense(pauli(1 => 'X'), N) +
+              0.07 * dense(pauli(1 => 'Z', 2 => 'Y'), N) * Pm * dense(pauli(1 => 'Z', 2 => 'Y'), N)
+        @test img ≈ fidelity(ch, P) * Pm
+    end
+    @test fidelity(depolarizing(1, 0.3)[1], pauli(1 => 'Y')) ≈ 1 - 4 * 0.3 / 3
+
+    # noise after every Trotter step only
+    circ = trotter_heisenberg(4; dt = 0.25, steps = 3, noise = depolarizing(4, 0.1))
+    @test [isempty(n) for n in circ.noise] == [true, false, true, false, true, false]
+    @test_throws ErrorException simulate_exact(circ, neel(4), [observable(pauli(1 => 'Z'))])
+
+    # trajectories reproduce the density matrix within statistical error
+    obs = [observable(pauli(2 => 'Z')), observable(pauli(2 => 'X', 3 => 'X'))]
+    ρvals = simulate_density(circ, neel(4), obs)
+    m, se = simulate_trajectories(circ, neel(4), obs; ntraj = 400)
+    @test all(abs.(m .- ρvals) .≤ 5 .* se .+ 1e-10)
+
+    # full level: the relaxation is exact also with noise
+    N = 3
+    circ = trotter_heisenberg(N; dt = 0.4, steps = 2, noise = depolarizing(N, 0.1))
+    O = observable(pauli(2 => 'Z'))
+    ex = simulate_density(circ, neel(N), [O])
+    rel = relaxation(circ, neel(N); level = 3)
+    for t in 1:nlayers(circ)
+        lo, hi, _ = bounds(rel, O, t; optimizer = OPT)
+        @test lo ≈ ex[t+1] atol = 1e-4
+        @test hi ≈ ex[t+1] atol = 1e-4
+    end
+
+    # truncated relaxation with noise and default symmetries contains the true value
+    N = 4
+    for noise in (depolarizing(N, 0.05), dephasing(N, 0.05))
+        circ = trotter_heisenberg(N; dt = 0.25, steps = 2, noise)
+        ex = simulate_density(circ, neel(N), obs)
+        rel = relaxation(circ, neel(N); level = 1)
+        for t in 1:nlayers(circ), (k, O) in enumerate(obs)
+            lo, hi, _ = bounds(rel, O, t; optimizer = OPT)
+            @test lo - 1e-6 ≤ ex[t+1, k] ≤ hi + 1e-6
+        end
+    end
+    # annihilator survives dephasing, not depolarizing
+    @test length(default_symmetries(trotter_heisenberg(4; steps = 1, noise = dephasing(4, 0.1)), neel(4)).annihilators) == 1
+    @test isempty(default_symmetries(trotter_heisenberg(4; steps = 1, noise = depolarizing(4, 0.1)), neel(4)).annihilators)
+    @test_throws ErrorException relaxation(trotter_heisenberg(4; steps = 1, noise = depolarizing(4, 0.1)), neel(4);
+                                           symmetries = false, annihilators = [total_spin(4, 'Z')])
 end

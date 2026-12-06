@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "80770ebc49ee85e77ff046345ac0c0b7f9120812"
+project_hash = "57e28599856b15a8293f79e56e013ed6a68563e2"
 
 [[deps.AMD]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse_jll"]
@@ -149,7 +149,7 @@ weakdeps = ["SparseArrays"]
     ChainRulesCoreSparseArraysExt = "SparseArrays"
 
 [[deps.CircuitSDP]]
-deps = ["Clarabel", "Convex", "DelimitedFiles", "ITensorMPS", "ITensors", "LinearAlgebra", "Mosek", "MosekTools", "Printf", "SparseArrays", "Test"]
+deps = ["Clarabel", "Convex", "DelimitedFiles", "Dualization", "ITensorMPS", "ITensors", "LinearAlgebra", "Mosek", "MosekTools", "Printf", "SCS", "SparseArrays", "Test"]
 path = "."
 uuid = "f49999d0-a895-47c3-8e9c-0e5def265ab6"
 version = "0.1.0"

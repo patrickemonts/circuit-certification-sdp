@@ -79,12 +79,14 @@ Build the relaxation over the first `layers` circuit layers.
   `default_symmetries`: S^{x,y,z}_tot and S² wherever every layer conserves
   them, and annihilator constraints for the S^a_tot that annihilate ψ0.
   These are exact, so the relaxation stays rigorous.
-- `conserved` — observables Q with U†QU = Q for every layer (checked). Imposes
-  ⟨Q⟩_t = ⟨Q⟩_0 whenever all strings of Q are moments of M(t).
-- `annihilators` — conserved observables Q with Q|ψ0⟩ = 0 (checked through
-  ⟨Q²⟩_0 = 0). For a pure state Q|ψ_t⟩ = 0 at all t, which gives the
-  localizing constraints ⟨u Q⟩_t = 0 (real and imaginary part) for every
-  generator u, i.e. M(t) q = 0 for the coefficient vector q of Q.
+- `conserved` — observables Q that every (noisy) layer maps to a multiple of
+  itself, U† E†(Q) U = λ_t Q (checked; λ_t = 1 without noise). Imposes
+  ⟨Q⟩_t = (λ_1 ⋯ λ_t) ⟨Q⟩_0 whenever all strings of Q are moments of M(t).
+- `annihilators` — strong symmetries Q (gates and all noise Kraus Paulis
+  commute with Q; checked) with Q|ψ0⟩ = 0 (checked through ⟨Q²⟩_0 = 0). Then
+  Qρ_t = 0 at all t, which gives the localizing constraints ⟨u Q⟩_t = 0 (real
+  and imaginary part) for every generator u, i.e. M(t) q = 0 for the
+  coefficient vector q of Q.
 - `windows_on` — tuples (Q, center, ε) imposing |⟨Q⟩_t − center| ≤ ε at every
   layer. Not checked: only valid if the true trajectory satisfies it. Off by
   default; e.g. an energy window |⟨H⟩ − E0| ≤ ε is NOT rigorous for a Trotter
@@ -107,10 +109,16 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         conserved = vcat(Observable[conserved...], sym.conserved)
         annihilators = vcat(Observable[annihilators...], sym.annihilators)
     end
-    for Q in vcat(conserved, annihilators), l in circ.layers[1:layers]
-        is_conserved(Q, l) || error("observable is not conserved by the circuit layers")
+    # ⟨Q⟩_t = decay[Q][t] ⟨Q⟩_0 for Q that each noisy layer maps to a multiple of itself
+    decay = Dict{Int,Vector{Float64}}()
+    for (k, Q) in enumerate(conserved)
+        λs = [layer_eigenvalue(Q, circ, t) for t in 1:layers]
+        any(isnothing, λs) && error("observable $k is not an eigen-operator of every (noisy) layer")
+        decay[k] = cumprod(Float64.(λs))
     end
     for Q in annihilators
+        all(is_strongly_conserved(Q, circ, t) for t in 1:layers) ||
+            error("annihilator must be a strong symmetry (gates and every noise Kraus Pauli commute with it)")
         abs(expectation_squared(ψ0, Q)) < 1e-10 || error("initial state is not annihilated by the observable")
     end
     genfun = if gens !== nothing
@@ -147,9 +155,9 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         linrow(terms) = sparsevec([b.index[R] for (_, R) in terms], [c for (c, _) in terms], length(b.strings))
         has(Q) = all(haskey(b.index, P) for (_, P) in Q)
         lin(Q) = sum(c * y[t][b.index[P]] for (c, P) in Q)
-        for Q in conserved
+        for (kq, Q) in enumerate(conserved)
             has(Q) || continue
-            push!(cons, lin(Q) == expectation(ψ0, Q))
+            push!(cons, lin(Q) == decay[kq][t] * expectation(ψ0, Q))
             extra[t] += 1
         end
         for (Q, center, ε) in windows_on
@@ -180,7 +188,7 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         layer = circ.layers[t]
         for (k, P) in enumerate(b.strings)
             P == IDENTITY && continue
-            back = get!(() -> heisenberg(P, layer), backcache, (t, P))
+            back = get!(() -> backpropagate(circ, t, P), backcache, (t, P))
             if t == 1
                 push!(rowsD, length(rhs) + 1); push!(colsD, k)
                 push!(rhs, sum(c * expectation(ψ0, Q) for (Q, c) in back; init = 0.0))
@@ -212,16 +220,21 @@ end
 """
     default_symmetries(circuit, ψ0; layers = nlayers(circuit))
 
-Exact symmetry constraints for `relaxation`: among S^x_tot, S^y_tot, S^z_tot
-and S², those conserved by every layer (`conserved`), and among the conserved
-S^a_tot those that annihilate ψ0 (`annihilators`, pure-state constraint).
-Circuits without SU(2) or U(1) symmetry simply get fewer or no constraints.
+Exact symmetry constraints for `relaxation`. Candidates are S^x_tot, S^y_tot,
+S^z_tot and the pair part of S², W = Σ_{i<j} σ_i·σ_j (equivalent to S²
+without noise). `conserved` holds the candidates that every (noisy) layer maps
+to a multiple of themselves (conserved, or decaying by a known factor under
+Pauli noise); `annihilators` holds the S^a_tot that are strong symmetries of
+every layer and annihilate ψ0. Circuits or noise without these symmetries
+simply get fewer or no constraints.
 """
 function default_symmetries(circ::Circuit, ψ0::ProductState; layers::Int = nlayers(circ))
     N = circ.N
-    cands = Observable[total_spin(N, 'X'), total_spin(N, 'Y'), total_spin(N, 'Z'), total_spin_squared(N)]
-    cons = filter(Q -> all(is_conserved(Q, l) for l in circ.layers[1:layers]), cands)
-    ann = filter(Q -> Q !== cands[4] && abs(expectation_squared(ψ0, Q)) < 1e-10, cons)
+    spins = Observable[total_spin(N, a) for a in "XYZ"]
+    cands = vcat(spins, [spin_pairs(N)])
+    cons = filter(Q -> all(!isnothing(layer_eigenvalue(Q, circ, t)) for t in 1:layers), cands)
+    ann = filter(Q -> all(is_strongly_conserved(Q, circ, t) for t in 1:layers) &&
+                      abs(expectation_squared(ψ0, Q)) < 1e-10, spins)
     return (conserved = cons, annihilators = ann)
 end
 

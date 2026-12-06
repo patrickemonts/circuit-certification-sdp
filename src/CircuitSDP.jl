@@ -6,6 +6,7 @@ module CircuitSDP
 
 using LinearAlgebra
 using SparseArrays
+import Random
 import Convex
 using Convex: ⪰
 import Clarabel
@@ -16,6 +17,7 @@ import ITensors
 import ITensorMPS
 
 include("pauli.jl")
+include("noise.jl")
 include("circuit.jl")
 include("relaxation.jl")
 include("simulate.jl")
@@ -24,9 +26,13 @@ export Pauli, IDENTITY, pauli, label, sites, weight, diameter, mul, dense, monom
 export Observable, observable
 export Gate, Circuit, nlayers, heisenberg_gate, trotter_heisenberg, heisenberg
 export ProductState, neel, expectation, statevector
-export heisenberg_energy, total_spin, total_spin_squared, is_conserved, expectation_squared
+export heisenberg_energy, total_spin, total_spin_squared, spin_pairs, is_conserved, expectation_squared
+export PauliChannel, anticommute, fidelity, noise_factor, pauli_channel, local_pauli_noise
+export depolarizing, dephasing, bitflip, depolarizing2
+export isnoisy, backpropagate, layer_eigenvalue, is_strongly_conserved
 export MomentBasis, CircuitRelaxation, relaxation, lightcone_windows, bound, bounds
 export default_optimizer, mosek, scs, clarabel, summary_stats, default_symmetries
 export simulate_exact, simulate_mps, simulate_continuous, heisenberg_hamiltonian
+export simulate_density, simulate_trajectories
 
 end

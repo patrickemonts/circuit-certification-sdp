@@ -49,6 +49,7 @@ expectation(v::Vector{ComplexF64}, O::Observable) = sum(c * expectation(v, P) fo
 ⟨O_k⟩ after layer t in row t+1 (row 1 is the initial state).
 """
 function simulate_exact(circ::Circuit, ψ0::ProductState, obs::Vector{Observable})
+    isnoisy(circ) && error("noisy circuit: use simulate_density or simulate_trajectories")
     v = statevector(ψ0)
     out = zeros(nlayers(circ) + 1, length(obs))
     out[1, :] = [expectation(v, O) for O in obs]
@@ -83,6 +84,7 @@ summed truncation error per layer.
 """
 function simulate_mps(circ::Circuit, ψ0::ProductState, obs::Vector{Observable};
                       maxdim = 256, cutoff = 1e-12)
+    isnoisy(circ) && error("noisy circuit: use simulate_trajectories")
     N = circ.N
     s = ITensors.siteinds("Qubit", N)
     ψ = ITensorMPS.MPS(s, "0")
@@ -146,4 +148,108 @@ function simulate_continuous(N::Int, ψ0::ProductState, obs::Vector{Observable},
         out[i, :] = [expectation(v, O) for O in obs]
     end
     return out
+end
+
+# ---------------------------------------------------------------------------
+# Noisy circuits
+
+"""Unitary of one layer in the state-vector basis (dense; small N only)."""
+function layer_unitary(layer::Vector{Gate}, N::Int)
+    U = Matrix{ComplexF64}(I, 2^N, 2^N)
+    for k in 1:2^N
+        v = U[:, k]
+        foreach(g -> apply_gate!(v, g), layer)
+        U[:, k] = v
+    end
+    return U
+end
+
+function apply_channel(ρ::Matrix{ComplexF64}, ch::PauliChannel, N::Int)
+    out = (1 - sum(ch.probs; init = 0.0)) .* ρ
+    for (Q, p) in zip(ch.paulis, ch.probs)
+        M = pauli_matrix(Q, N)
+        out .+= p .* (M * ρ * M)
+    end
+    return out
+end
+
+"""
+    simulate_density(circuit, ψ0, observables)
+
+Exact density-matrix simulation (dense, 4^N memory: N ≲ 8). Same output format
+as `simulate_exact`.
+"""
+function simulate_density(circ::Circuit, ψ0::ProductState, obs::Vector{Observable})
+    N = circ.N
+    v = statevector(ψ0)
+    ρ = v * v'
+    Pm = [sum(c * pauli_matrix(P, N) for (c, P) in O) for O in obs]
+    out = zeros(nlayers(circ) + 1, length(obs))
+    out[1, :] = [real(tr(M * ρ)) for M in Pm]
+    for t in 1:nlayers(circ)
+        U = layer_unitary(circ.layers[t], N)
+        ρ = U * ρ * U'
+        for ch in circ.noise[t]
+            ρ = apply_channel(ρ, ch, N)
+        end
+        out[t+1, :] = [real(tr(M * ρ)) for M in Pm]
+    end
+    return out
+end
+
+"""Sample a Kraus Pauli of the channel (IDENTITY with probability 1 - Σp)."""
+function sample_kraus(ch::PauliChannel, rng)
+    r = rand(rng)
+    acc = 0.0
+    for (Q, p) in zip(ch.paulis, ch.probs)
+        acc += p
+        r < acc && return Q
+    end
+    return IDENTITY
+end
+
+"""
+    simulate_trajectories(circuit, ψ0, observables; ntraj = 200, seed = 1,
+                          maxdim = 256, cutoff = 1e-12)
+
+MPS quantum trajectories: Pauli channels unravel exactly into random Pauli
+kicks, so averaging pure-state trajectories reproduces the noisy expectation
+values. Returns (mean, standard error), both in the format of `simulate_exact`.
+"""
+function simulate_trajectories(circ::Circuit, ψ0::ProductState, obs::Vector{Observable};
+                               ntraj = 200, seed = 1, maxdim = 256, cutoff = 1e-12)
+    N = circ.N
+    rng = Random.MersenneTwister(seed)
+    s = ITensors.siteinds("Qubit", N)
+    gate_tensor(g) = ITensors.op(g.U, s[g.sites[2]], s[g.sites[1]])   # see simulate_mps
+    gates = [[gate_tensor(g) for g in layer] for layer in circ.layers]
+    ψinit = ITensorMPS.MPS(s, "0")
+    for k in 1:N
+        u = bloch_vector_state(ψ0.bloch[k])
+        R = [u[1] -conj(u[2]); u[2] conj(u[1])]
+        ψinit = ITensors.apply(ITensors.op(R, s[k]), ψinit)
+    end
+    acc = zeros(nlayers(circ) + 1, length(obs))
+    acc2 = zeros(size(acc))
+    for _ in 1:ntraj
+        ψ = copy(ψinit)
+        vals = zeros(size(acc))
+        vals[1, :] = [mps_expectation(ψ, s, O) for O in obs]
+        for t in 1:nlayers(circ)
+            ψ = ITensors.apply(gates[t], ψ; maxdim, cutoff)
+            for ch in circ.noise[t]
+                K = sample_kraus(ch, rng)
+                for i in sites(K)
+                    ψ = ITensors.apply(ITensors.op(ITENSOR_LETTERS[code(K, i)+1], s[i]), ψ)
+                end
+            end
+            ITensors.normalize!(ψ)
+            vals[t+1, :] = [mps_expectation(ψ, s, O) for O in obs]
+        end
+        acc .+= vals
+        acc2 .+= vals .^ 2
+    end
+    m = acc ./ ntraj
+    se = sqrt.(max.(acc2 ./ ntraj .- m .^ 2, 0) ./ max(ntraj - 1, 1))
+    return m, se
 end
