@@ -2,7 +2,7 @@
 #
 #   N=4 julia --project=. scripts/compare_itensor.jl
 #
-# Environment: SOLVER (mosek|scs|clarabel), N (default 4), STEPS (4), DT (0.25),
+# Environment: SOLVER (mosek|scs|clarabel), SYMMETRIES (1|0), N (default 4), STEPS (4), DT (0.25),
 # CONFIGS (level:range pairs, default "1:3,2:1"), MAXDIM (MPS bond
 # dimension, 512), LIGHTCONE (1 = build one program per final layer t with
 # generators restricted to the backward light cone of the observable, plus
@@ -21,6 +21,7 @@ maxdim = parse(Int, get(ENV, "MAXDIM", "512"))
 lightcone = get(ENV, "LIGHTCONE", "0") == "1"
 margin = parse(Int, get(ENV, "MARGIN", "1"))
 solver = lowercase(get(ENV, "SOLVER", "mosek"))
+symmetries = get(ENV, "SYMMETRIES", "1") == "1"   # exact SU(2) constraints (default on)
 
 circ = trotter_heisenberg(N; J = 1.0, dt, steps)
 ψ0 = neel(N)
@@ -43,7 +44,7 @@ rows = Any[["level" "range" "layer" "time" "observable" "mps" "exact" "lower" "u
 for (level, range) in configs
     tc = time()
     @printf("\n== level %d, range %d, %s\n", level, range, lightcone ? "light-cone windows, margin $margin" : "all sites")
-    rel = lightcone ? nothing : relaxation(circ, ψ0; level, range)
+    rel = lightcone ? nothing : relaxation(circ, ψ0; level, range, symmetries)
     if rel !== nothing
         st = summary_stats(rel)
         @printf("   %d generators, %d moments per layer, %d/%d dynamics constraints closed/open (build %.1fs)\n",
@@ -54,7 +55,7 @@ for (level, range) in configs
         ts = time()
         r = rel
         if lightcone
-            r = relaxation(circ, ψ0; level, range, layers = t,
+            r = relaxation(circ, ψ0; level, range, symmetries, layers = t,
                            windows = lightcone_windows(circ, O, t; margin))
         end
         lo, hi, status = bounds(r, O, t)

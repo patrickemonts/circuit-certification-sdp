@@ -121,3 +121,18 @@ end
     _, _, st = bounds(rel, obs[1], 2; optimizer = OPT)
     @test all(s -> s != CircuitSDP.Convex.MOI.OPTIMAL, st)
 end
+
+@testset "default symmetries" begin
+    N = 4
+    circ = trotter_heisenberg(N; dt = 0.25, steps = 2)
+    sym = default_symmetries(circ, neel(N))
+    @test length(sym.conserved) == 4            # S^x, S^y, S^z, S²
+    @test length(sym.annihilators) == 1         # S^z_tot |Néel⟩ = 0
+    @test all(relaxation(circ, neel(N); level = 1).extra .> 0)
+    @test all(relaxation(circ, neel(N); level = 1, symmetries = false).extra .== 0)
+    # a gate without SU(2) symmetry: only S^z_tot survives (U(1) of the XZ-free gate)
+    Ug = exp(-im * 0.3 * kron(CircuitSDP.SIGMA[4], CircuitSDP.SIGMA[4]))
+    c2 = Circuit(N, [[Gate(1, 2, Ug), Gate(3, 4, Ug)]], [0.0, 1.0])
+    s2 = default_symmetries(c2, neel(N))
+    @test length(s2.conserved) == 1 && length(s2.annihilators) == 1
+end

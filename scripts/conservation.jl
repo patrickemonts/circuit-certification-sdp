@@ -2,7 +2,8 @@
 #
 #   julia --project=. scripts/conservation.jl     (writes results/conservation_N4.csv)
 #
-# Variants:
+# Symmetries are switched off explicitly (`symmetries = false`) and added by
+# hand so that each variant is controlled. Variants:
 #   base      — dynamics + positivity only
 #   symmetry  — ⟨S²⟩, ⟨S^x,y,z_tot⟩ conserved (exact SU(2) invariants of every gate)
 #               and S^z_tot|ψ_t⟩ = 0 (Néel is an S^z_tot = 0 eigenstate; pure case)
@@ -25,9 +26,10 @@ H = heisenberg_energy(N)
 E0 = expectation(ψ0, H)
 sym = (conserved = Observable[total_spin_squared(N), (total_spin(N, a) for a in "XYZ")...],
        annihilators = [total_spin(N, 'Z')])
-variants = [("base", (;)), ("symmetry", sym),
-            ("energy=0.03", (windows_on = [(H, E0, 0.03)],)),
-            ("symmetry+energy=0.03", merge(sym, (windows_on = [(H, E0, 0.03)],)))]
+nosym = (symmetries = false,)
+variants = [("base", nosym), ("symmetry", merge(nosym, sym)),
+            ("energy=0.03", merge(nosym, (windows_on = [(H, E0, 0.03)],))),
+            ("symmetry+energy=0.03", merge(nosym, sym, (windows_on = [(H, E0, 0.03)],)))]
 
 rows = Any[["variant" "layer" "time" "observable" "exact" "lower" "upper" "status"]]
 for (name, kw) in variants

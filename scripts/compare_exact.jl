@@ -2,7 +2,7 @@
 #
 #   SOLVER=scs julia --project=. scripts/compare_exact.jl
 #
-# Environment: SOLVER (mosek|scs|clarabel), N (default 4), STEPS (6), DT (0.25),
+# Environment: SOLVER (mosek|scs|clarabel), SYMMETRIES (1|0), N (default 4), STEPS (6), DT (0.25),
 # CONFIGS (e.g. "1:3,2:1,2:3", level:range pairs), SPLIT (brick|gate).
 
 using CircuitSDP
@@ -14,6 +14,7 @@ steps = parse(Int, get(ENV, "STEPS", "6"))
 dt = parse(Float64, get(ENV, "DT", "0.25"))
 configs = [Tuple(parse.(Int, split(c, ":"))) for c in split(get(ENV, "CONFIGS", "1:$(N-1),2:1"), ",")]
 solver = lowercase(get(ENV, "SOLVER", "mosek"))
+symmetries = get(ENV, "SYMMETRIES", "1") == "1"   # exact SU(2) constraints (default on)
 split_mode = Symbol(get(ENV, "SPLIT", "brick"))
 
 circ = trotter_heisenberg(N; J = 1.0, dt, steps, split = split_mode)
@@ -30,7 +31,7 @@ rows = Any[["level" "range" "layer" "time" "observable" "exact" "lower" "upper" 
 
 for (level, range) in configs
     t0 = time()
-    rel = relaxation(circ, ψ0; level, range)
+    rel = relaxation(circ, ψ0; level, range, symmetries)
     st = summary_stats(rel)
     @printf("\n== level %d, range %d: %d generators, %d moments per layer, %d/%d dynamics constraints closed/open (build %.1fs)\n",
             level, range, st.gens[1], st.strings[1], sum(st.closed), sum(st.open), time() - t0)

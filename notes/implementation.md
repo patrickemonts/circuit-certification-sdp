@@ -59,7 +59,7 @@ $M(t)_{kl} = \phi_{kl}\, y_t[P_{kl}]$. The algebra constraints $\mathrm{tr}(A_iM
 
 ## Results
 
-Setup for all runs: $J = 1$, $dt = 0.25$, Néel initial state, brickwork layers (two per Trotter step), observables on the central bond $c = N/2$: $\langle Z_c\rangle$, $\langle Z_cZ_{c+1}\rangle$, $\langle X_cX_{c+1}\rangle$. Solver: Mosek (dualised). Raw data in `results/*.csv` and `results/*.log`.
+These runs were made before symmetries became the default, i.e. with dynamics + positivity only (`SYMMETRIES=0` reproduces them). Setup for all runs: $J = 1$, $dt = 0.25$, Néel initial state, brickwork layers (two per Trotter step), observables on the central bond $c = N/2$: $\langle Z_c\rangle$, $\langle Z_cZ_{c+1}\rangle$, $\langle X_cX_{c+1}\rangle$. Solver: Mosek (dualised). Raw data in `results/*.csv` and `results/*.log`.
 
 **Validity.** In every run, the exact value (N = 4) or the MPS value (N = 6) lies inside the SDP band. The largest violation is 4e-10, at solver precision. MPS and exact simulation agree to 2e-15 at N = 6.
 
@@ -104,6 +104,8 @@ Scripts: `scripts/energy.jl`, `scripts/conservation.jl`, plots from `scripts/plo
 ![Energy drift](../results/plots/energy.png)
 
 **What the circuit conserves exactly.** Each gate is $a\,\mathbb 1 + b\,\mathrm{SWAP}$ and therefore SU(2) invariant. So $S^{x,y,z}_\text{tot}$ and $S^2$ are conserved to machine precision. `is_conserved(Q, layer)` checks $U^\dagger QU = Q$ in the Pauli basis.
+
+**Defaults.** `relaxation(...; symmetries = true)` is the default. It adds the exact constraints found by `default_symmetries`: $S^{x,y,z}_\text{tot}$ and $S^2$ for every invariant the circuit conserves, and the annihilator constraint for each $S^a_\text{tot}$ with $S^a_\text{tot}|\psi_0\rangle = 0$. Circuits without these symmetries simply get fewer constraints. The **energy window is off by default** because it is not rigorous; it can only be requested explicitly through `windows_on`. `symmetries = false` (scripts: `SYMMETRIES=0`) recovers the plain program.
 
 **Constraint types added to `relaxation`:**
 

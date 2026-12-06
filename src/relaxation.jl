@@ -64,7 +64,8 @@ end
 
 """
     relaxation(circuit, ψ0; level = 1, range = N - 1, layers = nlayers(circuit),
-               windows = nothing, gens = nothing)
+               windows = nothing, gens = nothing, symmetries = true,
+               conserved = [], annihilators = [], windows_on = [])
 
 Build the relaxation over the first `layers` circuit layers.
 
@@ -74,6 +75,10 @@ Build the relaxation over the first `layers` circuit layers.
 - `windows` — optional function `t -> site range` restricting the generators
   of M(t) to a window (e.g. the backward light cone, see `lightcone_windows`).
 - `gens`   — optional function `t -> Vector{Pauli}` overriding all of the above.
+- `symmetries` — if true (default), add the exact SU(2) constraints found by
+  `default_symmetries`: S^{x,y,z}_tot and S² wherever every layer conserves
+  them, and annihilator constraints for the S^a_tot that annihilate ψ0.
+  These are exact, so the relaxation stays rigorous.
 - `conserved` — observables Q with U†QU = Q for every layer (checked). Imposes
   ⟨Q⟩_t = ⟨Q⟩_0 whenever all strings of Q are moments of M(t).
 - `annihilators` — conserved observables Q with Q|ψ0⟩ = 0 (checked through
@@ -81,7 +86,9 @@ Build the relaxation over the first `layers` circuit layers.
   localizing constraints ⟨u Q⟩_t = 0 (real and imaginary part) for every
   generator u, i.e. M(t) q = 0 for the coefficient vector q of Q.
 - `windows_on` — tuples (Q, center, ε) imposing |⟨Q⟩_t − center| ≤ ε at every
-  layer. Not checked: only valid if the true trajectory satisfies it.
+  layer. Not checked: only valid if the true trajectory satisfies it. Off by
+  default; e.g. an energy window |⟨H⟩ − E0| ≤ ε is NOT rigorous for a Trotter
+  circuit unless ε bounds the Trotter energy drift.
 
 For every Pauli string P in M(t) the dynamics constraint
 y_t[P] = Σ_Q c_Q y_{t-1}[Q], with U† P U = Σ_Q c_Q Q, is imposed when every Q
@@ -91,9 +98,15 @@ only controlled by positivity.
 """
 function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int = circ.N - 1,
                     layers::Int = nlayers(circ), windows = nothing, gens = nothing,
+                    symmetries::Bool = true,
                     conserved = Observable[], annihilators = Observable[],
                     windows_on = Tuple{Observable,Float64,Float64}[])
     N = circ.N
+    if symmetries
+        sym = default_symmetries(circ, ψ0; layers)
+        conserved = vcat(Observable[conserved...], sym.conserved)
+        annihilators = vcat(Observable[annihilators...], sym.annihilators)
+    end
     for Q in vcat(conserved, annihilators), l in circ.layers[1:layers]
         is_conserved(Q, l) || error("observable is not conserved by the circuit layers")
     end
@@ -194,6 +207,22 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         end
     end
     return CircuitRelaxation(circ, ψ0, bases, y, cons, closed, open, extra)
+end
+
+"""
+    default_symmetries(circuit, ψ0; layers = nlayers(circuit))
+
+Exact symmetry constraints for `relaxation`: among S^x_tot, S^y_tot, S^z_tot
+and S², those conserved by every layer (`conserved`), and among the conserved
+S^a_tot those that annihilate ψ0 (`annihilators`, pure-state constraint).
+Circuits without SU(2) or U(1) symmetry simply get fewer or no constraints.
+"""
+function default_symmetries(circ::Circuit, ψ0::ProductState; layers::Int = nlayers(circ))
+    N = circ.N
+    cands = Observable[total_spin(N, 'X'), total_spin(N, 'Y'), total_spin(N, 'Z'), total_spin_squared(N)]
+    cons = filter(Q -> all(is_conserved(Q, l) for l in circ.layers[1:layers]), cands)
+    ann = filter(Q -> Q !== cands[4] && abs(expectation_squared(ψ0, Q)) < 1e-10, cons)
+    return (conserved = cons, annihilators = ann)
 end
 
 """
