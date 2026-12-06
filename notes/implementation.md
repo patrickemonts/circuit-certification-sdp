@@ -1,7 +1,7 @@
 # Implementation notes — layered SDP for Trotterised Heisenberg circuits
 
 Julia package `CircuitSDP` (in `src/`) implementing the discrete-layer program of
-[setup.md](setup.md) with Convex.jl. Pure (noiseless) circuits only.
+[setup.md](setup.md) with Convex.jl. This file covers pure (noiseless) circuits; Pauli noise is described in [noise.md](noise.md).
 
 ## Layout
 
@@ -9,6 +9,7 @@ Julia package `CircuitSDP` (in `src/`) implementing the discrete-layer program o
 |---|---|
 | `src/pauli.jl` | Pauli strings as bit masks, products with phases, NPA generator sets (`monomials`) |
 | `src/circuit.jl` | Two-qubit gates, their Pauli transfer rules, Trotter circuit, Heisenberg back-propagation, product states |
+| `src/noise.jl` | Pauli channels and their Pauli-transfer eigenvalues (see noise.md) |
 | `src/relaxation.jl` | Moment matrices, the Convex.jl program, bounds, solver choice |
 | `src/simulate.jl` | Exact state-vector and ITensor MPS simulation of the same circuit |
 | `test/runtests.jl` | Algebra, transfer rules, simulator agreement, exactness and validity of the relaxation |
