@@ -63,6 +63,16 @@ Setup for all runs: $J = 1$, $dt = 0.25$, Néel initial state, brickwork layers 
 
 **Validity.** In every run, the exact value (N = 4) or the MPS value (N = 6) lies inside the SDP band. The largest violation is 4e-10, at solver precision. MPS and exact simulation agree to 2e-15 at N = 6.
 
+**Figures** (`.venv/bin/python scripts/plot_comparison.py`, which needs a venv with matplotlib):
+
+![SDP bounds vs ED and MPS](../results/plots/bounds.png)
+
+Blue: level-1 band. Green dashed: level 1 with one gate per layer (N = 4). Orange: level-2, range-1 band, drawn as a wide line because it is narrower than the line width. Black: ED (N = 4) or MPS (N = 6), with ED as white crosses on the MPS points.
+
+![Band widths](../results/plots/widths.png)
+
+Widths below 1e-6 are shown at 1e-6 (exact to solver precision).
+
 **Band width** (upper − lower; the trivial width is 2):
 
 | run | moments / layer | closed / open constraints | t = 0.5 ($Z$, $ZZ$, $XX$) | t = 1.0 | t = 2.0 |
