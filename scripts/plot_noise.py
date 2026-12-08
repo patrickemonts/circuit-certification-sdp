@@ -1,12 +1,14 @@
 """SDP bounds for the noisy Trotter circuit vs density matrix and MPS trajectories.
 
-    .venv/bin/python scripts/plot_noise.py [N]        (default N = 4)
+    .venv/bin/python scripts/plot_noise.py [N] [TAG]   (default N = 4)
 
 Reads results/noise_N{N}.csv (scripts/compare_noise.jl); writes
-results/plots/noise_N{N}.{png,pdf}. The first (level, range) setting in the
+results/plots/noise_N{N}.{png,pdf}. With TAG, reads every
+results/noise_N{N}_{TAG}*.csv and writes only results/plots/noise_N{N}_{TAG}.pdf. The first (level, range) setting in the
 file is drawn as a filled band, a second one as a wide orange outline.
 """
 import csv
+import glob
 import os
 import sys
 from collections import defaultdict
@@ -16,6 +18,8 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 4
+TAG = sys.argv[2] if len(sys.argv) > 2 else None
+NAME = f"noise_N{N}" + (f"_{TAG}" if TAG else "")
 RES, OUT = "results", os.path.join("results", "plots")
 os.makedirs(OUT, exist_ok=True)
 INK, INK2, GRID = "#191919", "#666666", "#e5e5e5"
@@ -29,13 +33,15 @@ plt.rcParams.update({
 # data[noise][(level, range)][observable] -> rows
 data = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
 pvals, configs = {}, []
-with open(os.path.join(RES, f"noise_N{N}.csv")) as f:
-    for r in csv.DictReader(f):
-        cfg = (int(r["level"]), int(r["range"]))
-        data[r["noise"]][cfg][r["observable"]].append(r)
-        pvals[r["noise"]] = float(r["p"])
-        if cfg not in configs:
-            configs.append(cfg)
+files = sorted(glob.glob(os.path.join(RES, f"{NAME}*.csv"))) if TAG else [os.path.join(RES, f"{NAME}.csv")]
+for fn in files:
+    with open(fn) as f:
+        for r in csv.DictReader(f):
+            cfg = (int(r["level"]), int(r["range"]))
+            data[r["noise"]][cfg][r["observable"]].append(r)
+            pvals[r["noise"]] = float(r["p"])
+            if cfg not in configs:
+                configs.append(cfg)
 
 c = N // 2
 OBS = [f"Z{c}", f"Z{c}Z{c+1}", f"X{c}X{c+1}"]
@@ -90,6 +96,6 @@ handles += [Line2D([], [], color=INK, lw=1.2, label="exact density matrix"),
 axes[0, 2].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
 fig.suptitle(f"SDP bounds for the noisy Trotter circuit, N = {N}, Néel initial state (Mosek)",
              color=INK, fontsize=11, x=0.01, ha="left")
-for ext in ("png", "pdf"):
-    fig.savefig(os.path.join(OUT, f"noise_N{N}.{ext}"), dpi=180)
-print("wrote", os.path.join(OUT, f"noise_N{N}.png"))
+for ext in (("pdf",) if TAG else ("png", "pdf")):
+    fig.savefig(os.path.join(OUT, f"{NAME}.{ext}"), dpi=180)
+print("wrote", os.path.join(OUT, f"{NAME}.pdf"))
