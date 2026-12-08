@@ -119,7 +119,7 @@ end
     # ⟨H⟩ = E0 excludes the true Trotter trajectory
     rel = relaxation(circ, ψ0; level = 1, windows_on = [(H, expectation(ψ0, H), 0.0)])
     _, _, st = bounds(rel, obs[1], 2; optimizer = OPT)
-    @test all(s -> s != CircuitSDP.Convex.MOI.OPTIMAL, st)
+    @test all(s -> s != CircuitSDP.MOI.OPTIMAL, st)
 end
 
 @testset "default symmetries" begin
@@ -209,4 +209,20 @@ end
     c0 = trotter_heisenberg(N; dt = 0.25, steps = 1, noise = depolarizing(N, 0.75))
     @test_throws ErrorException relaxation(c0, neel(N); level = 1)
     @test relaxation(c0, neel(N); level = 1, prenoise_psd = false) isa CircuitRelaxation
+end
+
+@testset "model reuse and warm start" begin
+    N = 4
+    circ = trotter_heisenberg(N; dt = 0.25, steps = 2, noise = depolarizing(N, 0.05))
+    O = observable(pauli(2 => 'Z', 3 => 'Z'))
+    cold = relaxation(circ, neel(N); level = 1)
+    warm = relaxation(circ, neel(N); level = 1)
+    for t in 1:nlayers(circ)
+        lo, hi, _ = bounds(cold, O, t; optimizer = OPT)
+        lw, hw, _ = bounds(warm, O, t; optimizer = OPT, warmstart = true)
+        @test lw ≈ lo atol = 1e-5
+        @test hw ≈ hi atol = 1e-5
+    end
+    # the model is reused: one optimizer, still attached after all solves
+    @test CircuitSDP.MOI.Utilities.state(CircuitSDP.JuMP.backend(warm.model)) == CircuitSDP.MOI.Utilities.ATTACHED_OPTIMIZER
 end

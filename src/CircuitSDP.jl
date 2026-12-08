@@ -7,8 +7,8 @@ module CircuitSDP
 using LinearAlgebra
 using SparseArrays
 import Random
-import Convex
-using Convex: ⪰
+import JuMP
+const MOI = JuMP.MOI
 import Clarabel
 import SCS
 import Dualization

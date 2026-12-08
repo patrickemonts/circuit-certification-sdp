@@ -1,7 +1,7 @@
 # Implementation notes — layered SDP for Trotterised Heisenberg circuits
 
 Julia package `CircuitSDP` (in `src/`) implementing the discrete-layer program of
-[setup.md](setup.md) with Convex.jl. This file covers pure (noiseless) circuits; Pauli noise is described in [noise.md](noise.md).
+[setup.md](setup.md) as a JuMP model. This file covers pure (noiseless) circuits; Pauli noise is described in [noise.md](noise.md).
 
 ## Layout
 
@@ -10,7 +10,7 @@ Julia package `CircuitSDP` (in `src/`) implementing the discrete-layer program o
 | `src/pauli.jl` | Pauli strings as bit masks, products with phases, NPA generator sets (`monomials`) |
 | `src/circuit.jl` | Two-qubit gates, their Pauli transfer rules, Trotter circuit, Heisenberg back-propagation, product states |
 | `src/noise.jl` | Pauli channels and their Pauli-transfer eigenvalues (see noise.md) |
-| `src/relaxation.jl` | Moment matrices, the Convex.jl program, bounds, solver choice |
+| `src/relaxation.jl` | Moment matrices, the JuMP model (built once, objective swapped per bound), warm starts, solver choice |
 | `src/simulate.jl` | Exact state-vector and ITensor MPS simulation of the same circuit |
 | `test/runtests.jl` | Algebra, transfer rules, simulator agreement, exactness and validity of the relaxation |
 | `scripts/compare_exact.jl` | SDP bounds vs exact simulation (default N = 4) |
@@ -63,10 +63,21 @@ $M(t)_{kl} = \phi_{kl}\, y_t[P_{kl}]$. The algebra constraints $\mathrm{tr}(A_iM
 
 ## Solvers
 
-- Convex.jl formulates `reshape(A*y) ⪰ 0` as an affine map into a PSD cone. Handed to Mosek directly, this becomes a slack PSD matrix plus one equality per matrix entry. `mosek()` therefore wraps Mosek in `Dualization.dual_optimizer`: the dual has the PSD matrix as variable and one equality per moment, the standard cheap form for moment SDPs.
+- The model states $M(t)\succeq0$ as an affine map of y into a PSD cone (`Symmetric(reshape(A*y)) in PSDCone()`; JuMP passes the upper triangle). Handed to Mosek directly, this becomes a slack PSD matrix plus one equality per matrix entry. `mosek()` therefore wraps Mosek in `Dualization.dual_optimizer`: the dual has the PSD matrix as variable and one equality per moment, the standard cheap form for moment SDPs.
 - Mosek (dualised) is the default and is used for the results below. On N = 6, level 2, range 1 (8 PSD blocks of 128×128 in real form, 1072 moments per layer) one bound takes ≈ 20 s with Mosek, while SCS needs minutes and stalls near 1e-7 accuracy.
 - Mosek often ends with `SLOW_PROGRESS` instead of `OPTIMAL`. A likely cause is that the feasible set has no strictly feasible point: once enough dynamics constraints close, the moments are fixed to those of a pure state, whose moment matrices are singular. The values agree with SCS and with the exact result to ~1e-5, but the solver status is stored with every bound and should be checked.
 - `scs()` (first-order, tolerance 1e-7) is the licence-free fallback.
+- **Model reuse and warm starts.** `relaxation` builds the JuMP model once; `bound` only replaces the objective, and the solver stays attached between calls (pass the same optimizer object each time). `bound(...; warmstart = true)` starts from the previous solution (`JuMP.set_start_values`). Measured (bounds of $\langle Z_cZ_{c+1}\rangle$ over all layers, depolarizing p = 0.02, after compilation):
+
+  | case | Convex (old) | JuMP | JuMP, warm start |
+  |---|---|---|---|
+  | N = 6, level 1, 4 steps, Mosek (14 solves) | 5.0 s | 4.4 s | — |
+  | N = 6, level 2, range 1, 2 steps, Mosek (6 solves) | 34.2 s | 33.0 s | — |
+  | N = 4, level 1, 4 steps, SCS (14 solves) | 19.6 s | 20.5 s | 20.7 s |
+
+  About 95 % of the time is spent inside the solver, so reusing the model saves little; a full script run is still faster (e.g. 70 s → 50 s for 32 bounds at N = 6, level 1), mostly because less code is compiled (Convex.jl compiled its reformulation on first use). Bounds agree with the Convex version to 2e-8.
+
+  **Warm starts currently have no effect.** Mosek's interior-point method ignores starting points. SCS accepts them (all start attributes are supported), but even re-solving the identical problem from its own solution takes the same time (0.78 s vs 0.83 s, N = 4). An earlier hand-written MOI version that passed per-sense starts cut SCS solver time by about 20 %, so the starts probably do not reach SCS through JuMP's caching/bridge layers here; not investigated further. Off by default.
 - Clarabel is unsuitable beyond small matrices: it factorises a dense $n(n+1)/2$ block per $n\times n$ PSD cone (a 128×128 moment matrix already takes minutes per iteration). Its chordal decomposition also crashes on these sparsity patterns (v0.11), so `clarabel()` switches it off.
 - Select with `--solver mosek|scs|clarabel` in the scripts, `optimizer_by_name(name)` in code (`default_optimizer()` still reads the `SOLVER` environment variable for interactive use).
 - Bounds are floating-point solver outputs, not rigorous yet (see Naceur et al. in setup.md).
@@ -107,7 +118,7 @@ Widths below 1e-6 are shown at 1e-6 (exact to solver precision).
 5. **Splitting the circuit gate by gate does not help at level 1.** The N = 4 bands agree with the brickwork split at equal times to about 1e-3, while 50 % more moment matrices are needed.
 6. **Some rows repeat.** $\langle Z_cZ_{c+1}\rangle$ and $\langle X_cX_{c+1}\rangle$ on the bond acted on by the second sublayer do not change under that sublayer. The Heisenberg gate is $a\,\mathbb 1 + b\,\mathrm{SWAP}$ and these operators are swap-symmetric, so they are conserved, and both the exact values and the bounds repeat.
 7. **The bounds certify the circuit, not the continuous dynamics.** At the ends of full Trotter steps, the circuit deviates from $e^{-iHt}$ by up to 0.05–0.07 at N = 4 (t ≤ 2) and up to 0.045 at N = 6 (t ≤ 1); a test confirms first-order convergence in $dt$. The level-2 bands are far narrower than this, so the continuous curve lies outside them at almost every full step. To bound the true evolution, the Trotter error has to be added (e.g. a commutator bound per step), or a smaller $dt$ / higher-order Trotter circuit has to be used.
-8. **Cost.** At N = 4, level 1 needs about 0.5 s per bound and the full 16-layer sweep about 25 s. At N = 6, level 2, range 1 needs about 10–20 s per bound over 8 layers. Each bound re-solves the whole program over all layers, and Convex reformulates it every time.
+8. **Cost.** At N = 4, level 1 needs about 0.5 s per bound and the full 16-layer sweep about 25 s. At N = 6, level 2, range 1 needs about 10–20 s per bound over 8 layers. Each bound re-solves the whole program over all layers. (These runs used Convex.jl, which reformulated the program for every bound; the model is now built once, see the Solvers section.)
 
 ## Energy and conservation laws (pure case)
 
@@ -149,7 +160,7 @@ Scripts: `scripts/energy.jl`, `scripts/conservation.jl`, plots from `scripts/plo
 
 - Test level 2 and 3 non-trivially without leaving N ≤ 4. For example, use level 2 with range 0 (no nearest-neighbour pairs), or the light-cone windows with margin 0, so that the moment set is not complete.
 - Solve only for layers ≤ t when bounding layer t, and check how much the later layers actually tighten the bound (finding 4 suggests they might).
-- Re-use the Convex formulation between solves (only the objective changes), or move to JuMP / direct MOI if formulation time dominates.
+- ~~Re-use the formulation between solves~~ done (JuMP, see Solvers). Formulation was not the bottleneck: the solver itself is. Further ideas in [improvements.md](improvements.md).
 - Exploit symmetries (Scheer): the Néel state and the Heisenberg circuit conserve $\sum_j Z_j$, and the chain has reflection symmetry. Imposing $\langle P\rangle = 0$ for strings with non-zero U(1) charge and block-diagonalising $M(t)$ should cut the cost substantially.
 - Fix the `SLOW_PROGRESS` statuses: drop the moments already fixed exactly by closed constraints (substitute constants), which removes the lack of a strictly feasible point, or relax equalities by a tiny tolerance.
 - Rigorous rounding of the numerical bounds (Naceur et al.).

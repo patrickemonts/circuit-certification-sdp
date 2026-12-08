@@ -1,9 +1,12 @@
-# The layered moment-matrix relaxation of notes/setup.md, built with Convex.jl.
+# The layered moment-matrix relaxation of notes/setup.md, built with JuMP.
 #
 # Variables: for every layer t = 1..L a real vector y_t with one entry per Pauli
 # string appearing in M(t), y_t[P] = ⟨P⟩ after layer t. Pauli strings are
 # Hermitian, so these are real, and M(t)_{uv} = ⟨u v⟩ = phase(u,v) y_t[P(u,v)].
 # Layer 0 is the known product state and enters as constants.
+#
+# The constraints are built once into a JuMP model that the relaxation keeps;
+# `bound` only replaces the objective and re-solves.
 
 """
 Index data for one moment matrix: generators, the Pauli strings that appear
@@ -47,20 +50,21 @@ end
 Base.length(b::MomentBasis) = length(b.gens)
 
 """
-The relaxation for a fixed circuit and initial state. `constraints` holds the
-normalisation, PSD and dynamics constraints of all layers; objectives are added
-per solve by `bound`.
+The relaxation for a fixed circuit and initial state. `model` holds the
+normalisation, PSD and dynamics constraints of all layers (built once);
+`bound` sets the objective and re-solves it.
 """
 struct CircuitRelaxation
     circuit::Circuit
     state::ProductState
     bases::Vector{MomentBasis}          # bases[t] for layer t = 1..L
-    y::Vector{Convex.Variable}
-    constraints::Vector{Convex.Constraint}
+    y::Vector{Vector{JuMP.VariableRef}}
+    model::JuMP.Model
     closed::Vector{Int}                 # dynamics constraints imposed per layer
     open::Vector{Int}                   # strings of M(t) left unconstrained by dynamics
     extra::Vector{Int}                  # conservation / annihilator / window rows per layer
     prenoise::BitVector                 # layers with a pre-noise PSD block
+    optimizer::Base.RefValue{Any}       # optimizer constructor currently set on `model`
 end
 
 """
@@ -143,8 +147,8 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         push!(bases, get!(() -> MomentBasis(g), cache, g))
     end
 
-    y = [Convex.Variable(length(b.strings)) for b in bases]
-    cons = Convex.Constraint[]
+    model = JuMP.Model()
+    y = [JuMP.@variable(model, [1:length(b.strings)]) for b in bases]
     closed = zeros(Int, layers)
     open = zeros(Int, layers)
     extra = zeros(Int, layers)
@@ -154,31 +158,32 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
     for t in 1:layers
         b = bases[t]
         n = length(b)
+        ns = length(b.strings)
         # normalisation ⟨I⟩ = 1
-        push!(cons, y[t][b.index[IDENTITY]] == 1)
+        JuMP.@constraint(model, y[t][b.index[IDENTITY]] == 1)
         # positivity of the (complex Hermitian) moment matrix via its real embedding
-        push!(cons, reshape(b.A * y[t], 2n, 2n) ⪰ 0)
+        JuMP.@constraint(model, Symmetric(reshape(b.A * y[t], 2n, 2n)) in JuMP.PSDCone())
         # positivity of the pre-noise state: moments y_t[P] / λ_P
         if prenoise_psd && !isempty(circ.noise[t])
             λ = [noise_factor(circ.noise[t], P) for P in b.strings]
             minimum(λ) > 1e-12 || error("pre-noise positivity needs λ_P > 0 for all moments (layer $t)")
-            push!(cons, reshape(b.A * Diagonal(1 ./ λ) * y[t], 2n, 2n) ⪰ 0)
+            JuMP.@constraint(model, Symmetric(reshape(b.A * (y[t] ./ λ), 2n, 2n)) in JuMP.PSDCone())
             prenoise[t] = true
         end
 
         # linear functionals of y_t: rows (coefficients over b.strings)
-        linrow(terms) = sparsevec([b.index[R] for (_, R) in terms], [c for (c, _) in terms], length(b.strings))
+        linrow(terms) = sparsevec([b.index[R] for (_, R) in terms], [c for (c, _) in terms], ns)
         has(Q) = all(haskey(b.index, P) for (_, P) in Q)
         lin(Q) = sum(c * y[t][b.index[P]] for (c, P) in Q)
         for (kq, Q) in enumerate(conserved)
             has(Q) || continue
-            push!(cons, lin(Q) == decay[kq][t] * expectation(ψ0, Q))
+            JuMP.@constraint(model, lin(Q) == decay[kq][t] * expectation(ψ0, Q))
             extra[t] += 1
         end
         for (Q, center, ε) in windows_on
             has(Q) || continue
-            push!(cons, lin(Q) <= center + ε)
-            push!(cons, lin(Q) >= center - ε)
+            JuMP.@constraint(model, lin(Q) <= center + ε)
+            JuMP.@constraint(model, lin(Q) >= center - ε)
             extra[t] += 2
         end
         krows = SparseVector{Float64,Int}[]
@@ -192,7 +197,7 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         end
         if !isempty(krows)
             K = permutedims(reduce(hcat, krows))
-            push!(cons, K * y[t] == zeros(size(K, 1)))
+            JuMP.@constraint(model, K * y[t] .== 0)
             extra[t] += size(K, 1)
         end
 
@@ -200,7 +205,6 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         rowsD = Int[]; colsD = Int[]
         rowsE = Int[]; colsE = Int[]; valsE = Float64[]
         rhs = Float64[]
-        layer = circ.layers[t]
         for (k, P) in enumerate(b.strings)
             P == IDENTITY && continue
             back = get!(() -> backpropagate(circ, t, P), backcache, (t, P))
@@ -221,15 +225,15 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         m = length(rhs)
         closed[t] = m
         m == 0 && continue
-        D = sparse(rowsD, colsD, ones(length(rowsD)), m, length(b.strings))
+        D = sparse(rowsD, colsD, ones(length(rowsD)), m, ns)
         if t == 1
-            push!(cons, D * y[t] == rhs)
+            JuMP.@constraint(model, D * y[t] .== rhs)
         else
             E = sparse(rowsE, colsE, valsE, m, length(bases[t-1].strings))
-            push!(cons, D * y[t] == E * y[t-1])
+            JuMP.@constraint(model, D * y[t] .== E * y[t-1])
         end
     end
-    return CircuitRelaxation(circ, ψ0, bases, y, cons, closed, open, extra, prenoise)
+    return CircuitRelaxation(circ, ψ0, bases, y, model, closed, open, extra, prenoise, Ref{Any}(nothing))
 end
 
 """
@@ -268,24 +272,59 @@ function lightcone_windows(circ::Circuit, O::Observable, T::Int; margin::Int = 0
 end
 
 """
-    bound(rel, O, t; sense = :max, optimizer) -> (value, status)
+    bound(rel, O, t; sense = :max, optimizer = nothing, warmstart = false) -> (value, status)
 
 Maximise (`sense = :max`) or minimise ⟨O⟩ after layer t subject to all
 constraints of the relaxation. Later layers stay in the program: the dynamics
 is invertible, so positivity at later layers also constrains earlier ones.
+
+The constraints are not rebuilt: only the objective of `rel.model` changes.
+`optimizer = nothing` keeps the optimizer used by the previous call (or
+`default_optimizer()` on the first call); passing a different constructor
+sets a new solver. Pass the same object on every call to avoid that.
+
+`warmstart = true` starts the solver from the previous solution
+(`JuMP.set_start_values`), for the start attributes the solver supports. It
+helps SCS. Mosek's interior-point method ignores starting points, so there it
+only costs time; hence off by default.
 """
 function bound(rel::CircuitRelaxation, O::Observable, t::Int; sense = :max,
-               optimizer = default_optimizer(), silent = true)
+               optimizer = nothing, silent = true, warmstart = false)
     t == 0 && return (expectation(rel.state, O), :EXACT)
     b = rel.bases[t]
     for (_, P) in O
         haskey(b.index, P) || error("observable term $P is not an entry of M($t); raise level/range")
     end
+    model = rel.model
+    if optimizer === nothing
+        rel.optimizer[] === nothing && _set_optimizer!(rel, default_optimizer())
+    elseif optimizer !== rel.optimizer[]
+        _set_optimizer!(rel, optimizer)
+    end
+    silent ? JuMP.set_silent(model) : JuMP.unset_silent(model)
     obj = sum(c * rel.y[t][b.index[P]] for (c, P) in O)
-    prob = sense == :max ? Convex.maximize(obj, rel.constraints) :
-           Convex.minimize(obj, rel.constraints)
-    Convex.solve!(prob, optimizer; silent)
-    return (prob.optval, prob.status)
+    JuMP.@objective(model, sense == :max ? JuMP.MAX_SENSE : JuMP.MIN_SENSE, obj)
+    if warmstart && JuMP.has_values(model)
+        bk = JuMP.backend(model)
+        supports(attr, T) = MOI.supports(bk, attr, T)
+        types = JuMP.list_of_constraint_types(model)
+        cidx(F, S) = MOI.ConstraintIndex{JuMP.moi_function_type(F),S}
+        JuMP.set_start_values(model;
+            variable_primal_start = supports(MOI.VariablePrimalStart(), MOI.VariableIndex) ? JuMP.value : nothing,
+            constraint_primal_start = all(supports(MOI.ConstraintPrimalStart(), cidx(F, S)) for (F, S) in types) ? JuMP.value : nothing,
+            constraint_dual_start = JuMP.has_duals(model) &&
+                all(supports(MOI.ConstraintDualStart(), cidx(F, S)) for (F, S) in types) ? JuMP.dual : nothing)
+    end
+    JuMP.optimize!(model)
+    status = JuMP.termination_status(model)
+    value = JuMP.result_count(model) > 0 ? JuMP.objective_value(model) : NaN
+    return (value, status)
+end
+
+function _set_optimizer!(rel::CircuitRelaxation, optimizer)
+    JuMP.set_optimizer(rel.model, optimizer)
+    rel.optimizer[] = optimizer
+    return
 end
 
 """Lower and upper bound on ⟨O⟩ after layer t."""
@@ -294,7 +333,6 @@ function bounds(rel::CircuitRelaxation, O::Observable, t::Int; kwargs...)
     hi, s2 = bound(rel, O, t; sense = :max, kwargs...)
     return (lo, hi, (s1, s2))
 end
-
 """
     default_optimizer()
 
@@ -318,16 +356,17 @@ end
 _attrs(kwargs) = (string(k) => v for (k, v) in kwargs)
 
 """
-Mosek on the dualised problem. Convex.jl writes `reshape(A*y) ⪰ 0`, which Mosek
-would receive as a slack PSD matrix with one equality per matrix entry. The
+Mosek on the dualised problem. The model states M(t) ⪰ 0 as an affine map of y
+into a PSD cone, which Mosek would receive as a slack PSD matrix with one
+equality per matrix entry. The
 dual has the PSD matrix as variable and one equality per moment y_P, which is
 the cheap form for moment relaxations.
 """
 mosek(; kwargs...) = Dualization.dual_optimizer(
-    Convex.MOI.OptimizerWithAttributes(MosekTools.Optimizer, _attrs(kwargs)...))
+    MOI.OptimizerWithAttributes(MosekTools.Optimizer, _attrs(kwargs)...))
 
 """SCS with tightened tolerances (default 1e-7)."""
-scs(; eps = 1e-7, kwargs...) = Convex.MOI.OptimizerWithAttributes(SCS.Optimizer,
+scs(; eps = 1e-7, kwargs...) = MOI.OptimizerWithAttributes(SCS.Optimizer,
     "eps_abs" => eps, "eps_rel" => eps, _attrs(kwargs)...)
 
 """
@@ -335,7 +374,7 @@ Clarabel with chordal decomposition switched off (its PSD completion fails on
 the moment-matrix sparsity pattern in Clarabel v0.11). Clarabel factorises a
 dense block of size n(n+1)/2 per n×n PSD cone, so keep n ≲ 50.
 """
-clarabel(; kwargs...) = Convex.MOI.OptimizerWithAttributes(Clarabel.Optimizer,
+clarabel(; kwargs...) = MOI.OptimizerWithAttributes(Clarabel.Optimizer,
     "chordal_decomposition_enable" => false, _attrs(kwargs)...)
 
 """Size summary of a relaxation."""
