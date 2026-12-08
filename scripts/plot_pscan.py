@@ -3,7 +3,7 @@
     .venv/bin/python scripts/plot_pscan.py [N] [TAG]       (default N = 6, TAG = pscan)
 
 Reads results/{TAG}_N{N}_*.csv (scripts/compare_noise.jl, one file per noise
-model and p) and writes two PDF figures to results/plots:
+model and p) and writes two figures (PNG and PDF) to results/plots:
 
 - {TAG}_N{N}_bands: level-2 bands vs time for a few p values, one row per
   noise model, exact density matrix as dashed line in the same colour.
@@ -108,8 +108,9 @@ for i, nz in enumerate(noises):
                       loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
 fig.suptitle(f"SDP level {bandcfg[0]}, range {bandcfg[1]} bands for increasing noise strength, N = {N}, Néel state",
              color=INK, fontsize=11, x=0.01, ha="left")
-fig.savefig(os.path.join(OUT, f"{TAG}_N{N}_bands.pdf"))
-print("wrote", os.path.join(OUT, f"{TAG}_N{N}_bands.pdf"))
+for ext in ("png", "pdf"):
+    fig.savefig(os.path.join(OUT, f"{TAG}_N{N}_bands.{ext}"), dpi=180)
+print("wrote", os.path.join(OUT, f"{TAG}_N{N}_bands.png"))
 
 # ---- figure 2: width vs p at fixed times ------------------------------------------------
 TIMES = [1.0, 2.0]
@@ -145,5 +146,6 @@ handles += [Line2D([], [], color=INK2, ls=":", lw=1.0, label=r"$2\lambda_P$ (noi
 axes[0, 2].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
 fig.suptitle(f"SDP band width vs noise strength, N = {N}, Néel state (Mosek)",
              color=INK, fontsize=11, x=0.01, ha="left")
-fig.savefig(os.path.join(OUT, f"{TAG}_N{N}_widths.pdf"))
-print("wrote", os.path.join(OUT, f"{TAG}_N{N}_widths.pdf"))
+for ext in ("png", "pdf"):
+    fig.savefig(os.path.join(OUT, f"{TAG}_N{N}_widths.{ext}"), dpi=180)
+print("wrote", os.path.join(OUT, f"{TAG}_N{N}_widths.png"))

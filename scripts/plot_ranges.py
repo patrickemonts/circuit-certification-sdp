@@ -7,7 +7,7 @@ or noise model) and draws one row per noise model, one column per observable.
 Every (level, range) band is drawn in the same panel: wide bands behind, narrow
 in front, coloured from light (small range) to dark (large range). The exact
 density matrix and the trajectories are drawn on top. Writes
-results/plots/NAME.pdf (default NAME: ranges_N{N}).
+results/plots/NAME.{png,pdf} (default NAME: ranges_N{N}).
 """
 import argparse
 import csv
@@ -110,5 +110,6 @@ fig.suptitle(f"SDP bounds for different operator ranges, N = {N}, Néel initial 
 OUT = os.path.join("results", "plots")
 os.makedirs(OUT, exist_ok=True)
 name = args.out or f"ranges_N{N}"
-fig.savefig(os.path.join(OUT, f"{name}.pdf"))
-print("wrote", os.path.join(OUT, f"{name}.pdf"))
+for ext in ("png", "pdf"):
+    fig.savefig(os.path.join(OUT, f"{name}.{ext}"), dpi=180)
+print("wrote", os.path.join(OUT, f"{name}.png"))

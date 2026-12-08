@@ -4,7 +4,7 @@
 
 Reads results/noise_N{N}.csv (scripts/compare_noise.jl); writes
 results/plots/noise_N{N}.{png,pdf}. With TAG, reads every
-results/noise_N{N}_{TAG}*.csv and writes only results/plots/noise_N{N}_{TAG}.pdf. The first (level, range) setting in the
+results/noise_N{N}_{TAG}*.csv and writes results/plots/noise_N{N}_{TAG}.{png,pdf}. The first (level, range) setting in the
 file is drawn as a filled band, a second one as a wide orange outline.
 """
 import csv
@@ -96,6 +96,6 @@ handles += [Line2D([], [], color=INK, lw=1.2, label="exact density matrix"),
 axes[0, 2].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
 fig.suptitle(f"SDP bounds for the noisy Trotter circuit, N = {N}, Néel initial state (Mosek)",
              color=INK, fontsize=11, x=0.01, ha="left")
-for ext in (("pdf",) if TAG else ("png", "pdf")):
+for ext in ("png", "pdf"):
     fig.savefig(os.path.join(OUT, f"{NAME}.{ext}"), dpi=180)
-print("wrote", os.path.join(OUT, f"{NAME}.pdf"))
+print("wrote", os.path.join(OUT, f"{NAME}.png"))
