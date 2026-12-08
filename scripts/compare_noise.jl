@@ -2,6 +2,7 @@
 #
 #   julia --project=. scripts/compare_noise.jl --N 4 --steps 8 --p 0.02
 #   julia --project=. scripts/compare_noise.jl --N 6 --steps 4 --configs 1:5,2:1
+#   julia --project=. scripts/compare_noise.jl --N 6 --steps 8 --configs 2:1:8 --remainder none,spectral
 #   julia --project=. scripts/compare_noise.jl --help
 
 using CircuitSDP
@@ -26,6 +27,9 @@ add_solver_args!(s)
     "--no-prenoise"
         help = "do not impose positivity of the pre-noise state"
         action = :store_true
+    "--remainder"
+        help = "comma-separated treatments of open dynamics constraints: none, norm, spectral (see relaxation)"
+        default = "none"
     "--ntraj"
         help = "number of MPS trajectories"
         arg_type = Int
@@ -41,6 +45,7 @@ ntraj = args[:ntraj]
 optimizer = optimizer_by_name(args[:solver])
 symmetries = args[:symmetries]
 prenoise_psd = !args[:no_prenoise]
+remainders = Symbol.(strip.(split(args[:remainder], ",")))
 outfile = isempty(args[:out]) ? "results/noise_N$N.csv" : args[:out]
 ψ0 = neel(N)
 c = N ÷ 2
@@ -50,17 +55,17 @@ obs = [("Z$c", observable(pauli(c => 'Z'))),
 available = Dict("none" => PauliChannel[], "depolarizing" => depolarizing(N, p), "dephasing" => dephasing(N, p))
 models = [(m, available[m]) for m in strip.(split(args[:noise], ","))]
 
-rows = Any[["noise" "p" "level" "range" "layer" "time" "observable" "density" "traj_mean" "traj_se" "lower" "upper" "status"]]
+rows = Any[["noise" "p" "level" "range" "layer" "time" "observable" "density" "traj_mean" "traj_se" "lower" "upper" "status" "remainder"]]
 for (name, noise) in models
     circ = trotter_heisenberg(N; dt, steps, noise)
     ρv = simulate_density(circ, ψ0, last.(obs))
     tm, ts = simulate_trajectories(circ, ψ0, last.(obs); ntraj)
     sym = default_symmetries(circ, ψ0)
-    for (level, range, every) in configs
+    for (level, range, every) in configs, remainder in remainders
     tc = time()
-    rel = relaxation(circ, ψ0; level, range, symmetries, prenoise_psd)
-    @printf("\n== %s (p = %.3f), level %d, range %d: %d decaying/conserved invariants, %d annihilators; max |traj - ρ|/se = %.1f\n",
-            name, isempty(noise) ? 0.0 : p, level, range, length(sym.conserved), length(sym.annihilators),
+    rel = relaxation(circ, ψ0; level, range, symmetries, prenoise_psd, remainder)
+    @printf("\n== %s (p = %.3f), level %d, range %d, remainder %s: %d decaying/conserved invariants, %d annihilators; max |traj - ρ|/se = %.1f\n",
+            name, isempty(noise) ? 0.0 : p, level, range, remainder, length(sym.conserved), length(sym.annihilators),
             maximum(abs.(tm .- ρv) ./ max.(ts, 1e-12)))
     for t in 1:nlayers(circ), (k, (oname, O)) in enumerate(obs)
         t % every == 0 || continue
@@ -68,7 +73,7 @@ for (name, noise) in models
         flag = (lo - 1e-5 ≤ ρv[t+1, k] ≤ hi + 1e-5) ? "" : "  <-- outside"
         (every > 1 || t % 4 == 0) && @printf("%3d %5.2f %-5s ρ %8.5f  traj %8.5f±%.3f  [%8.5f, %8.5f]%s\n",
                              t, circ.times[t+1], oname, ρv[t+1, k], tm[t+1, k], ts[t+1, k], lo, hi, flag)
-        push!(rows, [name (isempty(noise) ? 0.0 : p) level range t circ.times[t+1] oname ρv[t+1, k] tm[t+1, k] ts[t+1, k] lo hi string(st)])
+        push!(rows, [name (isempty(noise) ? 0.0 : p) level range t circ.times[t+1] oname ρv[t+1, k] tm[t+1, k] ts[t+1, k] lo hi string(st) string(remainder)])
     end
     @printf("   total %.0fs\n", time() - tc)
     flush(stdout)

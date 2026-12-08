@@ -97,7 +97,7 @@ $$\tilde M(t)_{uv} = \phi_{uv}\, y_t[P_{uv}]/\lambda_{P_{uv}} \succeq 0 .$$
 
 This is one extra linear matrix inequality per noisy layer, still linear in $y_t$. It expresses that $\rho_t$ lies in the image of the channel. It is **not** implied by positivity of the truncated $M(t)$ and $M(t-1)$: the generators $u$ at layer t correspond to $U^\dagger u U$ at layer t−1, which are not in the truncated set. Under depolarizing noise it excludes moment patterns that are "too pure" to have been produced by the channel.
 
-**Implementation.** In `relaxation`: `reshape(A * Diagonal(1 ./ λ) * y_t) ⪰ 0` for every layer with noise. It requires $\lambda_P > 0$ for all moments (otherwise an error is raised; e.g. single-site depolarizing with p = 3/4 has $\lambda = 0$). `summary_stats(rel).prenoise_blocks` counts the extra blocks. It is on by default because it is rigorous; `prenoise_psd = false` switches it off.
+**Implementation.** In `relaxation`: `Symmetric(reshape(A * (y_t ./ λ), 2n, 2n)) in PSDCone()` for every layer with noise. It requires $\lambda_P > 0$ for all moments (otherwise an error is raised; e.g. single-site depolarizing with p = 3/4 has $\lambda = 0$). `summary_stats(rel).prenoise_blocks` counts the extra blocks. It is on by default because it is rigorous; `prenoise_psd = false` switches it off.
 
 **Tests.** The density matrix stays inside the band, and the band is never looser than without the constraint (N = 4, depolarizing p = 0.1).
 
@@ -202,6 +202,8 @@ Level-2 band width at t = 2 ($\langle Z_3\rangle$ / $\langle Z_3Z_4\rangle$ / $\
 - **More useful level:** at N = 4, level 2 (range 1) is exact even with noise, because all strings are moments. Test level 2 with a smaller operator set (range 0, light-cone windows) to see whether noise changes how fast the band widens.
 - **Range dependence at N = 6, level 2** (ranges 0–5, moment matrices 19–154): to be run on the cluster, one job per range and noise model (`--configs 2:<r>:2 --out results/ranges_N6_r<r>_<model>.csv`); overlay with `.venv/bin/python scripts/plot_ranges.py results/ranges_N6_r*_*.csv --level 2`.
 - **Why $\langle Z_3Z_4\rangle$ stays loose under strong dephasing** while $\langle Z_3\rangle$ becomes tight.
+- **Half-closed dynamics constraints at the hump** (implementation.md, `remainder = :spectral`): at level 1 they narrow the correlator bands by 20–25 %, at level 2 they do **not** fix the hump. `scripts/compare_noise.jl --N 6 --steps 8 --noise depolarizing --p <p> --configs 2:1:8 --remainder none,spectral --ntraj 50 --out results/hump_N6_depolarizing_p<p>.csv` (about 10 min without, 15 min with half-closing): at t = 2 the level-2 widths change from 0.646 / 1.075 / 1.136 to 0.646 / 1.073 / 1.136 (p = 0.02) and from 0.667 / 1.054 / 1.095 to 0.665 / 1.042 / 1.092 (p = 0.05), i.e. by at most 1 %. The remainder intervals are much looser than what positivity already enforces at level 2. Density matrix inside every band.
+- **More ideas** (noise-specific and general) in [improvements.md](improvements.md).
 - **Noise after every layer,** and noise rates up to the regime where $\lambda^n$ dominates.
 - **Two-qubit Pauli noise attached to the gates** (gate-dependent channels per bond).
 - **Later:** general (non-Pauli) channels such as amplitude damping. They map Z to a mixture of I and Z, which still preserves support, so the program stays local and is still an SDP. They are not implemented yet, as agreed.

@@ -15,8 +15,13 @@ Julia package `CircuitSDP` (in `src/`) implementing the discrete-layer program o
 | `test/runtests.jl` | Algebra, transfer rules, simulator agreement, exactness and validity of the relaxation |
 | `scripts/compare_exact.jl` | SDP bounds vs exact simulation (default N = 4) |
 | `scripts/compare_itensor.jl` | SDP bounds vs MPS (default N = 4) |
+| `scripts/compare_noise.jl` | Noisy circuits: SDP bounds vs density matrix and MPS trajectories (see noise.md) |
+| `scripts/noise_symmetries.jl` | Which symmetries survive which noise (see noise.md) |
+| `scripts/energy.jl`, `scripts/conservation.jl`, `scripts/continuous.jl` | Energy drift, conservation constraints, continuous-time reference |
+| `scripts/cli.jl` | Shared command-line handling |
+| `scripts/plot_*.py` | Figures (need `.venv` with matplotlib) |
 
-Run: `julia --project=. test/runtests.jl`. All data-producing scripts take command-line options (`--help` lists them; shared handling in `scripts/cli.jl`), e.g. `julia --project=. scripts/compare_itensor.jl --N 4 --steps 4 --configs 1:3,2:1` (Mosek by default, `--solver scs` without licence).
+Run: `julia --project=. test/runtests.jl`. The Manifest is resolved with Julia 1.12 (`julia +1.12 --project=. …` with juliaup); Julia 1.13 also works but warns about the version mismatch. Re-resolving the environment under 1.13 (e.g. `Pkg.add`) bumps the standard libraries and failed with an unknown package in the registry, so add packages with 1.12. All data-producing scripts take command-line options (`--help` lists them; shared handling in `scripts/cli.jl`), e.g. `julia --project=. scripts/compare_itensor.jl --N 4 --steps 4 --configs 1:3,2:1` (Mosek by default, `--solver scs` without licence).
 
 Commands that produced the committed data:
 
@@ -66,7 +71,7 @@ Effect (N = 6, Mosek, band width; `none → norm → spectral`):
 | level 2, range 1 | all three, layers ≤ 6 | — | unchanged (e.g. $Z_3Z_4$: 0.0624 at layer 6) |
 
 - At level 1 the correlator bands narrow by up to 20–25 %; ⟨Z⟩ barely changes. `:spectral` is clearly better than `:norm`. All exact / density-matrix values stay inside.
-- At level 2 (t ≤ 0.75) positivity already pins the open moments more tightly than the remainder intervals, so the new inequalities are inactive. Whether they help at longer times (t ≈ 2, the weak-noise hump of the `pscan` runs) is not tested yet.
+- At level 2 positivity already pins the open moments more tightly than the remainder intervals: nothing changes for t ≤ 0.75, and at the weak-noise hump (t = 2, depolarizing p = 0.02 and 0.05) the widths shrink by at most 1 % (noise.md, `results/hump_N6_*`).
 - Cost: building the intervals takes 0.1 s (level 1) and 5 s (level 2, about 600 half-closed strings per layer); solve times are essentially unchanged.
 
 **Light-cone windows (optional).** `relaxation(...; layers = t, windows = lightcone_windows(circ, O, t; margin))` restricts the generators of $M(s)$ to the support of $O$ widened by $(t-s)+$`margin` sites. This is a sub-program of the full one, hence still valid (possibly looser), and its size does not grow with $N$.
@@ -176,7 +181,7 @@ Scripts: `scripts/energy.jl`, `scripts/conservation.jl`, plots from `scripts/plo
 ## Observations and next steps
 
 - Test level 2 and 3 non-trivially without leaving N ≤ 4. For example, use level 2 with range 0 (no nearest-neighbour pairs), or the light-cone windows with margin 0, so that the moment set is not complete.
-- Solve only for layers ≤ t when bounding layer t, and check how much the later layers actually tighten the bound (finding 4 suggests they might).
+- Solve only for layers ≤ t when bounding layer t. With noise, later layers barely matter: the 40-layer and 16-layer programs give the same level-2 widths at t ≤ 1 to four digits (noise.md, long-time runs); the noiseless case is not checked.
 - ~~Re-use the formulation between solves~~ done (JuMP, see Solvers). Formulation was not the bottleneck: the solver itself is. Further ideas in [improvements.md](improvements.md).
 - Exploit symmetries (Scheer): the Néel state and the Heisenberg circuit conserve $\sum_j Z_j$, and the chain has reflection symmetry. Imposing $\langle P\rangle = 0$ for strings with non-zero U(1) charge and block-diagonalising $M(t)$ should cut the cost substantially.
 - Fix the `SLOW_PROGRESS` statuses: drop the moments already fixed exactly by closed constraints (substitute constants), which removes the lack of a strictly feasible point, or relax equalities by a tiny tolerance.
