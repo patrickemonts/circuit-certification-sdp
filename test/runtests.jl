@@ -226,3 +226,37 @@ end
     # the model is reused: one optimizer, still attached after all solves
     @test CircuitSDP.MOI.Utilities.state(CircuitSDP.JuMP.backend(warm.model)) == CircuitSDP.MOI.Utilities.ATTACHED_OPTIMIZER
 end
+
+@testset "half-closed constraints" begin
+    # spectral_interval against dense diagonalisation, and the norm bound contains it
+    terms = [(0.3, pauli(1 => 'X', 2 => 'Z')), (-0.2, pauli(2 => 'Y')), (0.5, pauli(1 => 'Z', 3 => 'Z'))]
+    H = sum(c * dense(Q, 3) for (c, Q) in terms)
+    ev = eigvals(Hermitian(H))
+    lo, hi = spectral_interval(terms)
+    @test lo ≈ ev[1] && hi ≈ ev[end]
+    nlo, nhi = spectral_interval(terms; maxsites = 0)
+    @test nhi ≈ 1.0 && nlo ≈ -1.0
+    @test spectral_interval(Tuple{Float64,Pauli}[]) == (0.0, 0.0)
+
+    # valid and never looser than dropping the open constraints, with and without noise
+    N = 4
+    obs = [observable(pauli(2 => 'Z', 3 => 'Z'))]
+    for noise in (nothing, depolarizing(N, 0.05))
+        circ = noise === nothing ? trotter_heisenberg(N; dt = 0.25, steps = 2) :
+                                   trotter_heisenberg(N; dt = 0.25, steps = 2, noise)
+        ex = noise === nothing ? simulate_exact(circ, neel(N), obs) : simulate_density(circ, neel(N), obs)
+        rels = Dict(r => relaxation(circ, neel(N); level = 1, remainder = r) for r in (:none, :norm, :spectral))
+        @test sum(summary_stats(rels[:spectral]).halfclosed) == sum(summary_stats(rels[:none]).open) > 0
+        @test sum(summary_stats(rels[:none]).halfclosed) == 0
+        for t in 1:nlayers(circ), (k, O) in enumerate(obs)
+            b = Dict(r => bounds(rels[r], O, t; optimizer = OPT) for r in keys(rels))
+            for r in (:norm, :spectral)
+                lo, hi, _ = b[r]
+                @test lo - 1e-6 ≤ ex[t+1, k] ≤ hi + 1e-6                     # still valid
+                @test lo ≥ b[:none][1] - 1e-5 && hi ≤ b[:none][2] + 1e-5     # never looser
+            end
+            @test b[:spectral][1] ≥ b[:norm][1] - 1e-5 && b[:spectral][2] ≤ b[:norm][2] + 1e-5
+        end
+    end
+    @test_throws ErrorException relaxation(trotter_heisenberg(N; steps = 1), neel(N); remainder = :bogus)
+end

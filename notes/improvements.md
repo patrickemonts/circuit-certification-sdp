@@ -10,7 +10,7 @@ Ideas collected from the N = 6 results (level 2, range 1; `noise_N6_t5_*`, `psca
 
 ## Tighter bounds
 
-1. **Half-close the open dynamics constraints.** Currently an open constraint is dropped. Instead split the back-propagated operator into the part inside M(t−1) and a remainder:
+1. **Half-close the open dynamics constraints** — *implemented on branch `half-closed`* (`remainder = :spectral`, see implementation.md): up to 20–25 % narrower correlator bands at level 1, no effect at level 2 for t ≤ 0.75; long times untested. Currently an open constraint is dropped. Instead split the back-propagated operator into the part inside M(t−1) and a remainder:
    $y_t[P] = \sum_{Q\in M} c_Q\, y_{t-1}[Q] + r$, with $|r| \le \sum_{Q\notin M} |c_Q|\,\lambda_Q$,
    which is rigorous because $|\langle Q\rangle| \le \lambda_Q$ right after a noise layer (and $\le 1$ without noise). Linear, no new variables beyond r. Heavy strings carry small λ, so this should act most strongly at moderate noise, i.e. on the hump. Cheapest idea to try.
 2. **Forward-evolved annihilators.** The Néel state is annihilated by $Z_j - z_j$ for every site, not only by $S^z_\text{tot}$. Then $K_j(t) = U (Z_j - z_j) U^\dagger$ annihilates the state at layer t; whenever $K_j(t)$ lies in the generator span, impose $M(t)q = 0$. Generalises the current $S^z_\text{tot}$ constraint and may explain the near-exactness of the pure case.

@@ -61,7 +61,8 @@ struct CircuitRelaxation
     y::Vector{Vector{JuMP.VariableRef}}
     model::JuMP.Model
     closed::Vector{Int}                 # dynamics constraints imposed per layer
-    open::Vector{Int}                   # strings of M(t) left unconstrained by dynamics
+    open::Vector{Int}                   # strings of M(t) whose dynamics does not close
+    halfclosed::Vector{Int}             # open strings bounded through their remainder
     extra::Vector{Int}                  # conservation / annihilator / window rows per layer
     prenoise::BitVector                 # layers with a pre-noise PSD block
     optimizer::Base.RefValue{Any}       # optimizer constructor currently set on `model`
@@ -103,17 +104,33 @@ Build the relaxation over the first `layers` circuit layers.
   default; e.g. an energy window |⟨H⟩ − E0| ≤ ε is NOT rigorous for a Trotter
   circuit unless ε bounds the Trotter energy drift.
 
+- `remainder` — what to do with open dynamics constraints (see below):
+  `:none` (default) drops them, `:norm` and `:spectral` half-close them.
+- `remainder_maxsites` — largest support (sites) on which `:spectral`
+  diagonalises the remainder exactly; larger ones fall back to `:norm`.
+
 For every Pauli string P in M(t) the dynamics constraint
 y_t[P] = Σ_Q c_Q y_{t-1}[Q], with U† P U = Σ_Q c_Q Q, is imposed when every Q
 is available at layer t-1 (always true for t = 1, where the product state
 fixes every string). Strings whose back-propagated operator leaves M(t-1) are
-only controlled by positivity.
+*open*. With `remainder = :none` they are only controlled by positivity.
+
+**Half-closed constraints.** Otherwise the open constraint is split into the
+part inside M(t-1) and the remainder R = Σ_{Q ∉ M(t-1)} c_Q Q:
+y_t[P] = Σ_{Q ∈ M(t-1)} c_Q y_{t-1}[Q] + ⟨R⟩_{t-1}. For any state,
+λ_min(R) ≤ ⟨R⟩ ≤ λ_max(R), which gives two linear inequalities. If Pauli noise
+𝓔 acts after layer t-1, then ρ_{t-1} = 𝓔(σ) for a valid state σ and
+⟨R⟩_{t-1} = ⟨𝓔†(R)⟩_σ, so the spectrum of 𝓔†(R) = Σ c_Q λ_Q Q is used instead.
+`:spectral` computes the spectrum exactly (`spectral_interval`), `:norm` uses
+the cruder |⟨R⟩| ≤ Σ |c_Q| λ_Q. Both are rigorous.
 """
 function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int = circ.N - 1,
                     layers::Int = nlayers(circ), windows = nothing, gens = nothing,
                     symmetries::Bool = true, prenoise_psd::Bool = true,
                     conserved = Observable[], annihilators = Observable[],
-                    windows_on = Tuple{Observable,Float64,Float64}[])
+                    windows_on = Tuple{Observable,Float64,Float64}[],
+                    remainder::Symbol = :none, remainder_maxsites::Int = 10)
+    remainder in (:none, :norm, :spectral) || error("remainder must be :none, :norm or :spectral")
     N = circ.N
     if symmetries
         sym = default_symmetries(circ, ψ0; layers)
@@ -151,6 +168,7 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
     y = [JuMP.@variable(model, [1:length(b.strings)]) for b in bases]
     closed = zeros(Int, layers)
     open = zeros(Int, layers)
+    halfclosed = zeros(Int, layers)
     extra = zeros(Int, layers)
     prenoise = falses(layers)
     backcache = Dict{Tuple{Int,Pauli},Dict{Pauli,Float64}}()
@@ -205,6 +223,9 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
         rowsD = Int[]; colsD = Int[]
         rowsE = Int[]; colsE = Int[]; valsE = Float64[]
         rhs = Float64[]
+        rowsH = Int[]; colsH = Int[]                      # half-closed: y_t[P] ...
+        rowsF = Int[]; colsF = Int[]; valsF = Float64[]   # ... minus the part inside M(t-1)
+        lo = Float64[]; hi = Float64[]
         for (k, P) in enumerate(b.strings)
             P == IDENTITY && continue
             back = get!(() -> backpropagate(circ, t, P), backcache, (t, P))
@@ -213,7 +234,22 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
                 push!(rhs, sum(c * expectation(ψ0, Q) for (Q, c) in back; init = 0.0))
             else
                 prev = bases[t-1].index
-                all(haskey(prev, Q) for Q in keys(back)) || (open[t] += 1; continue)
+                if !all(haskey(prev, Q) for Q in keys(back))
+                    open[t] += 1
+                    remainder === :none && continue
+                    # remainder, damped by the noise acting after layer t-1
+                    μ(Q) = noise_factor(circ.noise[t-1], Q)
+                    out = [(c * μ(Q), Q) for (Q, c) in back if !haskey(prev, Q)]
+                    a, z = spectral_interval(out; maxsites = remainder === :spectral ? remainder_maxsites : 0)
+                    r = length(lo) + 1
+                    push!(lo, a); push!(hi, z)
+                    push!(rowsH, r); push!(colsH, k)
+                    for (Q, c) in back
+                        haskey(prev, Q) || continue
+                        push!(rowsF, r); push!(colsF, prev[Q]); push!(valsF, c)
+                    end
+                    continue
+                end
                 r = length(rhs) + 1
                 push!(rhs, 0.0)
                 push!(rowsD, r); push!(colsD, k)
@@ -221,6 +257,14 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
                     push!(rowsE, r); push!(colsE, prev[Q]); push!(valsE, c)
                 end
             end
+        end
+        if !isempty(lo)
+            h = length(lo)
+            G = sparse(rowsH, colsH, ones(h), h, ns)
+            F = sparse(rowsF, colsF, valsF, h, length(bases[t-1].strings))
+            JuMP.@constraint(model, G * y[t] .- F * y[t-1] .>= lo)
+            JuMP.@constraint(model, G * y[t] .- F * y[t-1] .<= hi)
+            halfclosed[t] = h
         end
         m = length(rhs)
         closed[t] = m
@@ -233,7 +277,31 @@ function relaxation(circ::Circuit, ψ0::ProductState; level::Int = 1, range::Int
             JuMP.@constraint(model, D * y[t] .== E * y[t-1])
         end
     end
-    return CircuitRelaxation(circ, ψ0, bases, y, model, closed, open, extra, prenoise, Ref{Any}(nothing))
+    return CircuitRelaxation(circ, ψ0, bases, y, model, closed, open, halfclosed, extra, prenoise,
+                             Ref{Any}(nothing))
+end
+
+"""
+    spectral_interval(terms; maxsites = 10) -> (λ_min, λ_max)
+
+Interval containing the spectrum of the Hermitian operator Σ c_Q Q, for
+`terms` a list of (c_Q, Q). Exact (dense diagonalisation on the joint
+support) when the support has at most `maxsites` sites; otherwise, and for
+`maxsites = 0`, the norm bound ±Σ|c_Q|. Hence λ_min ≤ ⟨Σ c_Q Q⟩ ≤ λ_max in
+every state.
+"""
+function spectral_interval(terms; maxsites::Int = 10)
+    isempty(terms) && return (0.0, 0.0)
+    l1 = sum(abs(c) for (c, _) in terms)
+    supp = sort!(unique!(reduce(vcat, (sites(Q) for (_, Q) in terms))))
+    (isempty(supp) || length(supp) > maxsites) && return (-l1, l1)
+    d = 2^length(supp)
+    H = zeros(ComplexF64, d, d)
+    for (c, Q) in terms
+        H .+= c .* foldl(kron, (SIGMA[code(Q, i)+1] for i in supp))
+    end
+    ev = eigvals(Hermitian(H))
+    return (ev[1], ev[end])
 end
 
 """
@@ -382,6 +450,6 @@ function summary_stats(rel::CircuitRelaxation)
     return (layers = length(rel.bases),
             gens = [length(b) for b in rel.bases],
             strings = [length(b.strings) for b in rel.bases],
-            closed = rel.closed, open = rel.open, extra = rel.extra,
+            closed = rel.closed, open = rel.open, halfclosed = rel.halfclosed, extra = rel.extra,
             prenoise_blocks = count(rel.prenoise))
 end

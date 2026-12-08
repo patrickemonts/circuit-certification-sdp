@@ -52,6 +52,23 @@ $M(t)_{kl} = \phi_{kl}\, y_t[P_{kl}]$. The algebra constraints $\mathrm{tr}(A_iM
 
 **Objective.** `bounds(rel, O, t)` minimises and maximises $\sum_P o_P\, y_t[P]$. The program always keeps **all** $L$ layers, also when bounding an earlier layer $t<L$. This is still a valid relaxation, and because the dynamics is invertible, positivity at later layers can tighten earlier bounds.
 
+**Half-closed constraints (optional, `remainder = :norm | :spectral`).** An open dynamics constraint is split into the part inside M(t−1) and the remainder $R=\sum_{Q\notin M(t-1)} c_Q Q$: $y_t[P] = \sum_{Q\in M(t-1)} c_Q\, y_{t-1}[Q] + \langle R\rangle_{t-1}$, and $\lambda_\min(R)\le\langle R\rangle\le\lambda_\max(R)$ in every state gives two linear inequalities instead of none. If Pauli noise acts after layer t−1, the spectrum of $\mathcal E^\dagger(R)=\sum c_Q\lambda_Q Q$ is used instead (the state is $\mathcal E(\sigma)$ for a valid σ). `:spectral` diagonalises the remainder on its support (`spectral_interval`, up to `remainder_maxsites = 10` sites), `:norm` uses $\pm\sum|c_Q|\lambda_Q$. No new variables; rigorous. `summary_stats(rel).halfclosed` counts them. Default `:none`.
+
+Effect (N = 6, Mosek, band width; `none → norm → spectral`):
+
+| run | observable, layer | p = 0 | depolarizing p = 0.02 |
+|---|---|---|---|
+| level 1, range 5 | $Z_3Z_4$, layer 4 | 0.862 → 0.846 → 0.773 | 0.943 → 0.840 → 0.771 |
+| | $Z_3Z_4$, layer 6 | 1.596 → 1.426 → 1.286 | 1.645 → 1.404 → 1.272 |
+| | $Z_3Z_4$, layer 8 | 1.997 → 1.978 → 1.777 | 1.895 → 1.895 → 1.732 |
+| | $X_3X_4$, layer 6 | 1.697 → 1.663 → 1.640 | 1.683 → 1.649 → 1.630 |
+| | $Z_3$, layer 4 | 0.246 → 0.246 → 0.246 | 0.280 → 0.273 → 0.255 |
+| level 2, range 1 | all three, layers ≤ 6 | — | unchanged (e.g. $Z_3Z_4$: 0.0624 at layer 6) |
+
+- At level 1 the correlator bands narrow by up to 20–25 %; ⟨Z⟩ barely changes. `:spectral` is clearly better than `:norm`. All exact / density-matrix values stay inside.
+- At level 2 (t ≤ 0.75) positivity already pins the open moments more tightly than the remainder intervals, so the new inequalities are inactive. Whether they help at longer times (t ≈ 2, the weak-noise hump of the `pscan` runs) is not tested yet.
+- Cost: building the intervals takes 0.1 s (level 1) and 5 s (level 2, about 600 half-closed strings per layer); solve times are essentially unchanged.
+
 **Light-cone windows (optional).** `relaxation(...; layers = t, windows = lightcone_windows(circ, O, t; margin))` restricts the generators of $M(s)$ to the support of $O$ widened by $(t-s)+$`margin` sites. This is a sub-program of the full one, hence still valid (possibly looser), and its size does not grow with $N$.
 
 ## Checks
