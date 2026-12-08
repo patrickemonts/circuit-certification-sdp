@@ -111,7 +111,7 @@ This is one extra linear matrix inequality per noisy layer, still linear in $y_t
 
 - **The gain grows with noise strength,** as expected: stronger noise means a smaller channel image.
 - **Correlators that are already trivial** (band = $\pm\lambda^2$) do not improve at level 1.
-- **Open question:** whether the constraint recovers part of the lost level-2 tightness at N = 6, which is where noise did the most damage. Not run yet. The N = 6, t ≤ 5 run that was started before this change does not include it.
+- **At N = 6, level 2** it narrows the bands by 30–60 % but does not recover the noiseless tightness; see [the N = 6 results with pre-noise positivity](#results-n--6-with-pre-noise-positivity-long-times-and-noise-strength).
 
 ### Further options (not implemented)
 
@@ -122,9 +122,86 @@ This is one extra linear matrix inequality per noisy layer, still linear in $y_t
 5. **Long-time / steady-state constraints.** At long times the state approaches the fixed point of the noise ($\mathbb 1/2^N$ for depolarizing). Steady-state constraints in the style of Mortimer et al. could bound the approach.
 6. **Uncertain noise rates.** In experiments p is itself estimated from data. Treat λ as an interval and require the constraints for all λ in it (robust SDP), possibly together with measured expectation values with shot-noise confidence intervals (Mortimer, Zambrano et al.).
 
+## Results (N = 6, with pre-noise positivity): long times and noise strength
+
+All runs: N = 6, Néel state, dt = 0.25, default symmetries and pre-noise positivity (both on by default), Mosek. Level 2 is bounded only after every Trotter step (`--configs 2:1:2`), i.e. right after a noise layer.
+
+### Effect of pre-noise positivity at level 2
+
+Same circuit as the [earlier N = 6 run](#results-n--6-4-trotter-steps-p--002-default-symmetries) (p = 0.02), band width without → with the constraint:
+
+| | t | $\langle Z_3\rangle$ | $\langle Z_3Z_4\rangle$ | $\langle X_3X_4\rangle$ |
+|---|---|---|---|---|
+| depolarizing | 0.5 | 1.2e-3 → 4e-9 | 0.020 → 0.011 | 0.023 → 0.010 |
+| depolarizing | 1.0 | 0.057 → 0.032 | 0.245 → 0.178 | 0.252 → 0.179 |
+| dephasing | 0.5 | 6e-5 → 4e-9 | 7.7e-3 → 4.2e-3 | 6.7e-3 → 2.6e-3 |
+| dephasing | 1.0 | 0.018 → 0.010 | 0.135 → 0.095 | 0.108 → 0.069 |
+
+- **The constraint helps, but not enough:** the correlator bands are 30–60 % narrower (⟨Z₃⟩ at t = 0.5 becomes essentially exact), still two to three orders of magnitude wider than without noise (4e-4 for $\langle Z_3Z_4\rangle$ at t = 1).
+- **At level 1 the gain is small** (≤ 15 %, mostly for $\langle X_3X_4\rangle$).
+- **Later layers barely matter:** the 40-layer (t ≤ 5) and 16-layer (t ≤ 2) programs give the same widths at t ≤ 1 to four digits.
+
+### Long times: level 2, range 1, up to t = 5, p = 0.02
+
+`julia --project=. scripts/compare_noise.jl --N 6 --steps 20 --configs 2:1:2 --noise <model> --out results/noise_N6_t5_<model>.csv` for `<model>` = none, depolarizing, dephasing; plot: `.venv/bin/python scripts/plot_noise.py 6 t5`.
+
+![SDP bounds up to t = 5, N = 6](../results/plots/noise_N6_t5.png)
+
+Band width:
+
+| t | no noise | depolarizing | dephasing |
+|---|---|---|---|
+| 1.0 | 3e-5 / 4e-4 / 8e-4 | 0.032 / 0.18 / 0.18 | 0.010 / 0.095 / 0.069 |
+| 1.5 | 0.002 / 0.012 / 0.014 | 0.23 / 0.60 / 0.62 | 0.10 / 0.43 / 0.33 |
+| 2.0 | 0.023 / 0.099 / 0.099 | 0.65 / 1.08 / 1.14 | 0.38 / 0.95 / 0.71 |
+| 3.0 | 0.42 / 0.71 / 0.69 | 1.47 / 1.63 / 1.69 | 1.30 / 1.67 / 1.27 |
+| 5.0 | 1.96 / 1.78 / 1.78 | 1.85 / 1.87 / 1.87 | 1.97 / 2.00 / 1.69 |
+
+(entries: $\langle Z_3\rangle$ / $\langle Z_3Z_4\rangle$ / $\langle X_3X_4\rangle$)
+
+- **Validity:** the density matrix lies inside every band (largest violation 1e-10). Trajectories (200) agree with the density matrix within 3.2 standard errors over all 40 layers.
+- **Without noise, level 2 is near-exact up to t ≈ 1.5,** opens at t ≈ 2–2.5 and is close to trivial at t = 5.
+- **With p = 0.02 the opening comes about one time unit earlier;** the noiseless width at t = 2 is reached at t ≈ 1. Depolarizing is worse than dephasing, which keeps the strong $S^z_\text{tot}$ annihilator.
+- **Late times:** with dephasing, $\langle Z_3Z_4\rangle$ is trivial ($[-1, 1]$) from t ≈ 4.5. $\langle X_3X_4\rangle$ stays at ±0.85, consistent with the cap $|\langle X_3X_4\rangle| \le \lambda = (1-2p)^2 = 0.92$ after a noise layer combined with positivity (not checked in detail).
+- **Solver status:** at least one of the two solves ends in `SLOW_PROGRESS` for 55–56 of 60 rows per run; values are nevertheless consistent with the reference.
+- **Cost:** 4.8 h per noise model (13 000–17 500 s), 4–6 GB each. Three in parallel exceed 16 GB; one was killed by the OOM killer.
+
+### Noise strength: t ≤ 2, p from 0.01 to 0.6
+
+Hypothesis: strong noise drives the state towards a trivial one, so the bounds should become tight again.
+
+`julia --project=. scripts/compare_noise.jl --N 6 --steps 8 --configs 1:5,2:1:2 --noise <model> --p <p> --out results/pscan_N6_<model>_p<p>.csv` for depolarizing p ∈ {0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.6}, dephasing p ∈ {0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4} and the noiseless baseline (`--noise none --p 0`). Pre-noise positivity needs $\lambda_P > 0$, i.e. p < 3/4 (depolarizing) and p < 1/2 (dephasing). Plots: `.venv/bin/python scripts/plot_pscan.py 6`. About 40 min per p (level 1: ~3 min, level 2: ~37 min).
+
+![SDP band width vs noise strength, N = 6](../results/plots/pscan_N6_widths.png)
+
+![SDP level-2 bands for several p, N = 6](../results/plots/pscan_N6_bands.png)
+
+Level-2 band width at t = 2 ($\langle Z_3\rangle$ / $\langle Z_3Z_4\rangle$ / $\langle X_3X_4\rangle$):
+
+| p | depolarizing | dephasing |
+|---|---|---|
+| 0 | 0.023 / 0.099 / 0.099 | 0.023 / 0.099 / 0.099 |
+| 0.01 | 0.51 / 0.92 / 0.96 | 0.31 / 0.75 / 0.62 |
+| 0.05 | 0.67 / 1.1 / 1.1 | 0.37 / 1.1 / 0.60 |
+| 0.1 | 0.43 / 0.70 / 0.71 | 0.23 / 0.99 / 0.30 |
+| 0.2 | 0.12 / 0.23 / 0.23 | 0.061 / 0.63 / 0.058 |
+| 0.4 | 6.8e-3 / 0.024 / 0.024 | 2.6e-3 / 0.32 / 1.6e-3 |
+| 0.6 | 1.9e-4 / 2.7e-3 / 2.7e-3 | — |
+
+- **Validity:** density matrix inside every band (largest violation 4e-10).
+- **The width is not monotonic in p.** Weak noise is the worst case: already p = 0.01 widens the level-2 band 10–20× relative to p = 0; the maximum is around p ≈ 0.05. Only above p ≈ 0.2 (depolarizing) does the band become narrower than without noise.
+- **Depolarizing confirms the hypothesis at strong noise,** but part of it is trivial. Right after a noise layer $|\langle P\rangle| \le \lambda_P$ (grey line $2\lambda_P$ in the width plot; $\lambda = 1-\tfrac43 p$ per site). Level 1 sits exactly on this cap for the correlators, so it gains nothing beyond the noise factor. Level 2 lies 20× (p = 0.4) and 30× (p = 0.6) below it, so positivity does exploit the mixedness.
+- **Dephasing does not make the dynamics trivial.** The Néel state is Z-diagonal and dephasing only removes X/Y coherences; strong dephasing gives slow classical hopping of the Z configuration (Zeno-like), visible as the slower decay of $\langle Z_3\rangle$.
+  - $\langle X_3X_4\rangle$ becomes tight, helped by the cap $\lambda = (1-2p)^2$.
+  - $\langle Z_3\rangle$ has no cap ($\lambda = 1$) and still becomes tight (2.6e-3 at p = 0.4, 10× narrower than without noise), a genuine gain from positivity and the $S^z_\text{tot}$ annihilator.
+  - $\langle Z_3Z_4\rangle$ stays wide (0.32 at p = 0.4, 3× the noiseless value). Not understood yet.
+- **Solver status:** `SLOW_PROGRESS` for 13–21 of 24 level-2 rows per run, fewest at p = 0.6.
+
 ## Next steps
 
 - **More useful level:** at N = 4, level 2 (range 1) is exact even with noise, because all strings are moments. Test level 2 with a smaller operator set (range 0, light-cone windows) to see whether noise changes how fast the band widens.
+- **Range dependence at N = 6, level 2** (ranges 0–5, moment matrices 19–154): to be run on the cluster, one job per range and noise model (`--configs 2:<r>:2 --out results/ranges_N6_r<r>_<model>.csv`); overlay with `.venv/bin/python scripts/plot_ranges.py results/ranges_N6_r*_*.csv --level 2`.
+- **Why $\langle Z_3Z_4\rangle$ stays loose under strong dephasing** while $\langle Z_3\rangle$ becomes tight.
 - **Noise after every layer,** and noise rates up to the regime where $\lambda^n$ dominates.
 - **Two-qubit Pauli noise attached to the gates** (gate-dependent channels per bond).
 - **Later:** general (non-Pauli) channels such as amplitude damping. They map Z to a mixture of I and Z, which still preserves support, so the program stays local and is still an SDP. They are not implemented yet, as agreed.
