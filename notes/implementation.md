@@ -178,6 +178,61 @@ Scripts: `scripts/energy.jl`, `scripts/conservation.jl`, plots from `scripts/plo
 - **Neither stops the widening:** at level 1 all bands still become trivial by t ≈ 1.25–1.5. The constraints shift the curves; they do not change the qualitative behaviour. All exact values stay inside all bands.
 - **What symmetry is really useful for** is reducing cost: block-diagonalising $M(t)$ by $S^z_\text{tot}$ charge, as in Scheer's approach. This is not implemented yet; the constraints above only add rows.
 
+## Cheaper programs: time cut and light cone
+
+To bound layer t, the full program carries all L layers and all sites. Two reductions are relaxations of it, so both still give rigorous bounds, possibly looser:
+
+- **Cut at t** (`relaxation(...; layers = t)`): drop the layers after t. One program per t.
+- **Light cone** (`layers = t, windows = lightcone_windows(circ, O, t; margin = m)`): additionally restrict the generators of M(s) to the backward light cone of O, i.e. its support widened by one site per remaining layer, plus m sites. One program per (t, O).
+
+Setup: N = 6, 4 Trotter steps (8 layers, t ≤ 1), Néel state, no noise and depolarizing p = 0.02 with pre-noise positivity, default symmetries, Mosek. Timings come after a warm-up solve, so they exclude Julia compilation.
+
+```
+julia --project=. scripts/windowing.jl --N 6 --steps 4 --configs 1:5,2:1 --noise none,depolarizing --margins 0
+julia --project=. scripts/windowing.jl --N 6 --steps 4 --configs 1:5 --noise none,depolarizing --margins 0,1,2 --out results/windowing_N6_margins.csv
+julia --project=. scripts/windowing.jl --N 6 --steps 4 --configs 1:5 --noise none,depolarizing --margins 0,1,2 --no-symmetries --out results/windowing_N6_margins_nosym.csv
+julia --project=. scripts/windowing.jl --N 6 --steps 4 --configs 2:1 --noise none,depolarizing --modes lc --margins 1 --out results/windowing_N6_lc1_level2.csv
+.venv/bin/python scripts/plot_windowing.py 6
+```
+
+![Band widths](../results/plots/windowing_N6_widths.png)
+
+![Cost](../results/plots/windowing_N6_cost.png)
+
+**Total time to bound all 8 layers** (3 observables, lower and upper bound; seconds):
+
+| | full | cut at t | light cone m = 0 | m = 1 | m = 2 |
+|---|---|---|---|---|---|
+| level 1, no noise | 5.2 | 3.4 | 2.1 | 2.5 | 3.2 |
+| level 1, depolarizing | 6.9 | 4.1 | 2.6 | 3.1 | 3.8 |
+| level 2, range 1, no noise | 280 | 183 | 128 | 146 | — |
+| level 2, range 1, depolarizing | 327 | 185 | 97 | 132 | — |
+
+**Largest increase in band width relative to the full program** (over all layers and the three observables):
+
+| | cut at t | m = 0 | m = 1 | m = 2 |
+|---|---|---|---|---|
+| level 1, no noise | 2e-8 | 0.18 | 3e-4 | 2e-8 |
+| level 1, depolarizing | 5e-8 | 0.20 | 2e-5 | 7e-8 |
+| level 2, range 1, no noise | 2e-6 | 1.4e-2 | 1.4e-4 | — |
+| level 2, range 1, depolarizing | 1e-8 | 9e-3 | 9e-5 | — |
+
+All bands contain the exact density-matrix value (largest violation 7e-10).
+
+**Findings.**
+
+1. **Cutting at t loses nothing,** with or without noise and at both levels: the bands agree with the full program to solver precision. The later layers carry no information about earlier ones in these runs, which settles item 8 of improvements.md also for the noiseless case. It saves 35–45 % of the time at level 2. That saving grows with depth, because the full sweep scales roughly quadratically in L and the cut sweep is dominated by its last programs.
+2. **The strict light cone (m = 0) is too narrow for the relaxation.** Exact dynamics inside the cone does not depend on anything outside it. The relaxation, however, uses positivity of moment matrices that mix in-cone and out-of-cone operators, and that information is lost. At level 1 the ⟨X₃X₄⟩ band widens by up to 0.2. At noiseless level 2 the correlator bands get up to about 20 times wider in relative terms (absolute ≤ 1.4e-2). With noise the loss is about 5 %.
+3. **One extra site (m = 1) recovers essentially everything.** Without symmetry constraints, m = 1 matches the full program to 1e-7 at level 1. With symmetries the remaining differences (≤ 3e-4 at level 1; ≤ 1.4e-4, about 20 % for ⟨X₃X₄⟩ at t = 1 in the noiseless level-2 case) come from the symmetry constraints. They involve the whole chain, so the light-cone programs silently skip them. With noise, m = 1 agrees with the full program at level 2. m = 2 agrees everywhere.
+4. **The symmetry loss is not the main effect at m = 0:** without symmetries, m = 0 loses exactly as much (0.18 / 0.20).
+5. **Limits of this test:** at N = 6 the light cone covers the whole chain except in the last one or two layers before t, so the size reduction is modest: about 20–25 % fewer moments for m = 0 at t = 1, level 2. Even so, the light-cone sweeps take 45–70 % less time than the full program and 20–50 % less than the cut at t. The point of the light cone is that, for N > 2·(layers) + |supp O| + 2m, the program size stops depending on N. That regime is not reached here.
+
+**Recommendation.**
+- Use the cut at t for every sweep.
+- For larger N, use light-cone windows with margin m ≥ 1.
+- The whole-chain symmetry constraints are lost inside a window. A windowed version of the total spin is not conserved, so it would need its own validity argument; until then, accept the small loss.
+- **Next test:** level 1 at N = 10–20 and level 2 at N = 10 with m = 1, to confirm that time and bands become independent of N at fixed depth.
+
 ## Observations and next steps
 
 - Test level 2 and 3 non-trivially without leaving N ≤ 4. For example, use level 2 with range 0 (no nearest-neighbour pairs), or the light-cone windows with margin 0, so that the moment set is not complete.

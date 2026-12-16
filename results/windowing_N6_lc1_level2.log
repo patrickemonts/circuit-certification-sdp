@@ -1,0 +1,56 @@
+
+===== none (p = 0.000), level 2, range 1, 8 layers
+lc1      1  0.12 Z3    exact  0.96891 [ 0.96891,  0.96891] width 1.59e-10  build   0.0s solve    0.0s  moments     64 gens   28
+lc1      1  0.12 Z3Z4  exact -1.00000 [-1.00000, -1.00000] width -9.99e-13  build   0.0s solve    0.1s  moments    256 gens   40
+lc1      1  0.12 X3X4  exact  0.00000 [-0.00000,  0.00000] width 9.09e-13  build   0.0s solve    0.1s  moments    256 gens   40
+lc1      2  0.25 Z3    exact  0.93879 [ 0.93879,  0.93879] width 8.40e-12  build   0.0s solve    0.3s  moments    656 gens   52
+lc1      2  0.25 Z3Z4  exact -0.94065 [-0.94065, -0.94065] width 5.17e-13  build   0.2s solve    0.7s  moments   1328 gens   64
+lc1      2  0.25 X3X4  exact -0.05838 [-0.05838, -0.05838] width 1.36e-13  build   0.0s solve    0.7s  moments   1328 gens   64
+lc1      3  0.38 Z3    exact  0.85117 [ 0.85117,  0.85117] width 6.55e-13  build   0.4s solve    1.1s  moments   1728 gens   64
+lc1      3  0.38 Z3Z4  exact -0.94065 [-0.94065, -0.94065] width -1.53e-12  build   0.0s solve    1.6s  moments   2400 gens   64
+lc1      3  0.38 X3X4  exact -0.05838 [-0.05838, -0.05838] width 1.30e-12  build   0.0s solve    1.6s  moments   2400 gens   64
+lc1      4  0.50 Z3    exact  0.77001 [ 0.77001,  0.77001] width 4.32e-09  build   0.0s solve    2.4s  moments   2800 gens   64
+lc1      4  0.50 Z3Z4  exact -0.79003 [-0.79003, -0.79003] width 2.47e-06  build   0.0s solve    5.5s  moments   3472 gens   64
+lc1      4  0.50 X3X4  exact -0.15269 [-0.15269, -0.15269] width 5.98e-06  build   0.1s solve    7.5s  moments   3472 gens   64
+lc1      5  0.62 Z3    exact  0.64370 [ 0.64370,  0.64370] width 8.72e-07  build   0.0s solve    3.5s  moments   3872 gens   64
+lc1      5  0.62 Z3Z4  exact -0.79003 [-0.79003, -0.79003] width 1.40e-06  build   0.0s solve    5.2s  moments   4544 gens   64
+lc1      5  0.62 X3X4  exact -0.15269 [-0.15269, -0.15269] width 3.79e-06  build   0.1s solve    7.4s  moments   4544 gens   64
+lc1      6  0.75 Z3    exact  0.53375 [ 0.53375,  0.53375] width 1.15e-06  build   0.1s solve    4.9s  moments   4944 gens   64
+lc1      6  0.75 Z3Z4  exact -0.60973 [-0.60974, -0.60970] width 3.90e-05  build   0.0s solve   11.4s  moments   5616 gens   64
+lc1      6  0.75 X3X4  exact -0.24705 [-0.24710, -0.24699] width 1.03e-04  build   0.1s solve   11.6s  moments   5616 gens   64
+lc1      7  0.88 Z3    exact  0.39401 [ 0.39401,  0.39403] width 1.87e-05  build   0.1s solve    8.3s  moments   6016 gens   64
+lc1      7  0.88 Z3Z4  exact -0.60973 [-0.60974, -0.60970] width 3.59e-05  build   0.1s solve   10.7s  moments   6688 gens   64
+lc1      7  0.88 X3X4  exact -0.24705 [-0.24709, -0.24701] width 8.36e-05  build   0.1s solve   12.4s  moments   6688 gens   64
+lc1      8  1.00 Z3    exact  0.28344 [ 0.28344,  0.28346] width 2.78e-05  build   0.1s solve   11.8s  moments   7088 gens   64
+lc1      8  1.00 Z3Z4  exact -0.46134 [-0.46142, -0.46099] width 4.27e-04  build   0.1s solve   22.9s  moments   7760 gens   64
+lc1      8  1.00 X3X4  exact -0.30971 [-0.31009, -0.30919] width 8.97e-04  build   0.1s solve   13.0s  moments   7760 gens   64
+   total seconds per mode: lc1 = 146.4
+
+===== depolarizing (p = 0.020), level 2, range 1, 8 layers
+lc1      1  0.12 Z3    exact  0.96891 [ 0.96891,  0.96891] width 1.59e-10  build   0.0s solve    0.1s  moments     64 gens   28
+lc1      1  0.12 Z3Z4  exact -1.00000 [-1.00000, -1.00000] width -9.99e-13  build   0.0s solve    0.1s  moments    256 gens   40
+lc1      1  0.12 X3X4  exact  0.00000 [-0.00000,  0.00000] width 9.09e-13  build   0.0s solve    0.1s  moments    256 gens   40
+lc1      2  0.25 Z3    exact  0.91376 [ 0.91376,  0.91376] width 7.98e-14  build   0.0s solve    0.3s  moments    656 gens   52
+lc1      2  0.25 Z3Z4  exact -0.89115 [-0.89115, -0.89115] width 1.96e-11  build   0.0s solve    0.8s  moments   1328 gens   64
+lc1      2  0.25 X3X4  exact -0.05531 [-0.05531, -0.05531] width -2.56e-14  build   0.0s solve    0.8s  moments   1328 gens   64
+lc1      3  0.38 Z3    exact  0.82998 [ 0.82998,  0.82998] width -2.24e-12  build   0.0s solve    1.3s  moments   1728 gens   64
+lc1      3  0.38 Z3Z4  exact -0.89115 [-0.89115, -0.89115] width 3.98e-12  build   0.0s solve    2.3s  moments   2400 gens   64
+lc1      3  0.38 X3X4  exact -0.05531 [-0.05531, -0.05531] width 4.50e-12  build   0.0s solve    2.0s  moments   2400 gens   64
+lc1      4  0.50 Z3    exact  0.73222 [ 0.73222,  0.73222] width 5.15e-09  build   0.0s solve    2.3s  moments   2800 gens   64
+lc1      4  0.50 Z3Z4  exact -0.71132 [-0.71690, -0.70564] width 1.13e-02  build   0.0s solve    4.0s  moments   3472 gens   64
+lc1      4  0.50 X3X4  exact -0.13611 [-0.14114, -0.13106] width 1.01e-02  build   0.1s solve    4.3s  moments   3472 gens   64
+lc1      5  0.62 Z3    exact  0.61604 [ 0.61483,  0.61721] width 2.37e-03  build   0.0s solve    5.1s  moments   3872 gens   64
+lc1      5  0.62 Z3Z4  exact -0.71132 [-0.71690, -0.70564] width 1.13e-02  build   0.0s solve    5.2s  moments   4544 gens   64
+lc1      5  0.62 X3X4  exact -0.13611 [-0.14114, -0.13106] width 1.01e-02  build   0.4s solve    4.8s  moments   4544 gens   64
+lc1      6  0.75 Z3    exact  0.50061 [ 0.49776,  0.50327] width 5.51e-03  build   0.0s solve    6.4s  moments   4944 gens   64
+lc1      6  0.75 Z3Z4  exact -0.52441 [-0.55558, -0.49314] width 6.24e-02  build   0.1s solve    7.6s  moments   5616 gens   64
+lc1      6  0.75 X3X4  exact -0.20797 [-0.23883, -0.17684] width 6.20e-02  build   0.4s solve    8.1s  moments   5616 gens   64
+lc1      7  0.88 Z3    exact  0.37626 [ 0.36672,  0.38515] width 1.84e-02  build   0.1s solve   10.1s  moments   6016 gens   64
+lc1      7  0.88 Z3Z4  exact -0.52441 [-0.55558, -0.49314] width 6.24e-02  build   0.5s solve    7.8s  moments   6688 gens   64
+lc1      7  0.88 X3X4  exact -0.20797 [-0.23883, -0.17684] width 6.20e-02  build   0.1s solve   11.2s  moments   6688 gens   64
+lc1      8  1.00 Z3    exact  0.26895 [ 0.25252,  0.28426] width 3.17e-02  build   0.2s solve   11.6s  moments   7088 gens   64
+lc1      8  1.00 Z3Z4  exact -0.38008 [-0.46821, -0.29071] width 1.78e-01  build   0.1s solve   12.6s  moments   7760 gens   64
+lc1      8  1.00 X3X4  exact -0.24753 [-0.33630, -0.15704] width 1.79e-01  build   0.1s solve   20.4s  moments   7760 gens   64
+   total seconds per mode: lc1 = 131.7
+
+wrote results/windowing_N6_lc1_level2.csv
