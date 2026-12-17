@@ -1,12 +1,12 @@
 """Full program vs time cut vs light-cone windows: band widths and cost.
 
-    .venv/bin/python scripts/plot_windowing.py [N]        (default N = 6)
+    .venv/bin/python scripts/plot_windowing.py [N [DIR]]    (default N = 6, DIR = results)
 
-Reads results/windowing_N{N}.csv and the extra runs results/windowing_N{N}_*.csv
+Reads DIR/windowing_N{N}.csv and the extra runs DIR/windowing_N{N}_*.csv
 except *_nosym* (scripts/windowing.jl; duplicate rows are taken from the first
 file); writes
-results/plots/windowing_N{N}_widths.{png,pdf} and
-results/plots/windowing_N{N}_cost.{png,pdf}.
+DIR/plots/windowing_N{N}_widths.{png,pdf} and
+DIR/plots/windowing_N{N}_cost.{png,pdf}.
 """
 import csv
 import glob
@@ -17,7 +17,8 @@ from collections import defaultdict
 import matplotlib.pyplot as plt
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 6
-RES, OUT = "results", os.path.join("results", "plots")
+RES = sys.argv[2] if len(sys.argv) > 2 else "results"
+OUT = os.path.join(RES, "plots")
 os.makedirs(OUT, exist_ok=True)
 INK, INK2, GRID = "#191919", "#666666", "#e5e5e5"
 MODE_STYLE = {"full": ("#257de0", "-", "o", "full program"),
@@ -33,7 +34,7 @@ plt.rcParams.update({
 
 # data[(noise, level, range)][mode][observable] -> rows sorted by layer
 data = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-files = [os.path.join(RES, f"windowing_N{N}.csv")] + sorted(
+files = [f for f in [os.path.join(RES, f"windowing_N{N}.csv")] if os.path.exists(f)] + sorted(
     f for f in glob.glob(os.path.join(RES, f"windowing_N{N}_*.csv")) if "nosym" not in f)
 seen = set()
 for path in files:
