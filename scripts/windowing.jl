@@ -36,6 +36,14 @@ add_solver_args!(s)
     "--modes"
         help = "comma-separated subset of full, cut, lc (light cone, one run per margin)"
         default = "full,cut,lc"
+    "--reference"
+        help = "reference values: density (exact, N ≲ 12), mps (MPS; trajectories with noise), none, or auto (density for N ≤ 10, else mps)"
+        default = "auto"
+        range_tester = x -> x in ("auto", "density", "mps", "none")
+    "--ntraj"
+        help = "number of MPS trajectories for the noisy mps reference"
+        arg_type = Int
+        default = 400
     "--out"
         help = "output CSV (default: results/windowing_N{N}.csv)"
         default = ""
@@ -47,6 +55,7 @@ margins = isempty(args[:margins]) ? Int[] : parse_list(Int, args[:margins])
 optimizer = optimizer_by_name(args[:solver])
 symmetries = args[:symmetries]
 modes = Set(strip.(split(args[:modes], ",")))
+reference = args[:reference] == "auto" ? (N ≤ 10 ? "density" : "mps") : args[:reference]
 outfile = isempty(args[:out]) ? "results/windowing_N$N.csv" : args[:out]
 
 ψ0 = neel(N)
@@ -57,16 +66,25 @@ obs = [("Z$c", observable(pauli(c => 'Z'))),
 available = Dict("none" => PauliChannel[], "depolarizing" => depolarizing(N, p), "dephasing" => dephasing(N, p))
 models = [(m, available[m]) for m in strip.(split(args[:noise], ","))]
 
+"""Reference values (layers × observables) and their tolerance for the inside-band check."""
+function reference_values(circ, ψ0, O)
+    reference == "density" && return simulate_density(circ, ψ0, O), 1e-5
+    reference == "none" && return fill(NaN, nlayers(circ) + 1, length(O)), Inf
+    isempty(circ.noise[end]) && return first(simulate_mps(circ, ψ0, O)), 1e-5
+    m, se = simulate_trajectories(circ, ψ0, O; ntraj = args[:ntraj])
+    return m, 4 * maximum(se) + 1e-5     # statistical: allow four standard errors
+end
+
 size_of(rel) = (sum(length(b.strings) for b in rel.bases), maximum(length(b) for b in rel.bases))
 
-rows = Any[["noise" "p" "level" "range" "mode" "layer" "time" "observable" "exact" "lower" "upper" "status" "build_s" "solve_s" "moments" "max_gens"]]
-function record!(name, level, range, mode, t, circ, k, ex, r, build, solve, rel)
+rows = Any[["noise" "p" "level" "range" "mode" "layer" "time" "observable" "exact" "reference" "lower" "upper" "status" "build_s" "solve_s" "moments" "max_gens"]]
+function record!(name, level, range, mode, t, circ, k, ex, tol, r, build, solve, rel)
     lo, hi, st = r
     mom, mg = size_of(rel)
-    flag = (lo - 1e-5 ≤ ex ≤ hi + 1e-5) ? "" : "  <-- outside"
+    flag = (isnan(ex) || lo - tol ≤ ex ≤ hi + tol) ? "" : "  <-- outside"
     @printf("%-6s %3d %5.2f %-5s exact %8.5f [%8.5f, %8.5f] width %.2e  build %5.1fs solve %6.1fs  moments %6d gens %4d%s\n",
             mode, t, circ.times[t+1], obs[k][1], ex, lo, hi, hi - lo, build, solve, mom, mg, flag)
-    push!(rows, [name (isempty(circ.noise[end]) ? 0.0 : p) level range mode t circ.times[t+1] obs[k][1] ex lo hi string(st) build solve mom mg])
+    push!(rows, [name (isempty(circ.noise[end]) ? 0.0 : p) level range mode t circ.times[t+1] obs[k][1] ex reference lo hi string(st) build solve mom mg])
     flush(stdout)
 end
 
@@ -80,7 +98,8 @@ end
 
 for (name, noise) in models, (level, range) in configs
     circ = trotter_heisenberg(N; dt, steps, noise)
-    exact = simulate_density(circ, ψ0, last.(obs))
+    tr = @elapsed exact, tol = reference_values(circ, ψ0, last.(obs))
+    @printf("reference (%s) computed in %.1f s\n", reference, tr)
     L = nlayers(circ)
     @printf("\n===== %s (p = %.3f), level %d, range %d, %d layers\n", name, isempty(noise) ? 0.0 : p, level, range, L)
     totals = Dict{String,Float64}()
@@ -92,7 +111,7 @@ for (name, noise) in models, (level, range) in configs
     for t in 1:L, k in eachindex(obs)
         ts = @elapsed r = bounds(rel, obs[k][2], t; optimizer)
         totals["full"] += ts
-        record!(name, level, range, "full", t, circ, k, exact[t+1, k], r, (t == 1 && k == 1) ? tb : 0.0, ts, rel)
+        record!(name, level, range, "full", t, circ, k, exact[t+1, k], tol, r, (t == 1 && k == 1) ? tb : 0.0, ts, rel)
     end
     end
 
@@ -105,7 +124,7 @@ for (name, noise) in models, (level, range) in configs
         for k in eachindex(obs)
             ts = @elapsed r = bounds(relt, obs[k][2], t; optimizer)
             totals["cut"] += ts
-            record!(name, level, range, "cut", t, circ, k, exact[t+1, k], r, k == 1 ? tb : 0.0, ts, relt)
+            record!(name, level, range, "cut", t, circ, k, exact[t+1, k], tol, r, k == 1 ? tb : 0.0, ts, relt)
         end
     end
     end
@@ -119,7 +138,7 @@ for (name, noise) in models, (level, range) in configs
                                             windows = lightcone_windows(circ, obs[k][2], t; margin = m))
             ts = @elapsed r = bounds(rell, obs[k][2], t; optimizer)
             totals[mode] += tb + ts
-            record!(name, level, range, mode, t, circ, k, exact[t+1, k], r, tb, ts, rell)
+            record!(name, level, range, mode, t, circ, k, exact[t+1, k], tol, r, tb, ts, rell)
         end
     end
     println("   total seconds per mode: ", join(("$k = $(round(v, digits = 1))" for (k, v) in sort(collect(totals))), ", "))

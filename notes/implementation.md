@@ -230,6 +230,9 @@ All bands contain the exact density-matrix value (largest violation 7e-10).
 **Recommendation.**
 - Use the cut at t for every sweep.
 - For larger N, use light-cone windows with margin m ≥ 1.
+  The large-N check (level 1 up to N = 24, level 2 at N = 10) is prepared as
+  SLURM jobs for ALICE in `slurm/` (see `slurm/README.md`); `windowing.jl
+  --reference` selects density-matrix, MPS or MPS-trajectory reference values.
 - The whole-chain symmetry constraints are lost inside a window. A windowed version of the total spin is not conserved, so it would need its own validity argument; until then, accept the small loss.
 - **Next test:** level 1 at N = 10–20 and level 2 at N = 10 with m = 1, to confirm that time and bands become independent of N at fixed depth.
 

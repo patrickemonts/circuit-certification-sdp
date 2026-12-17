@@ -57,7 +57,7 @@ FLOOR = 1e-6
 
 def label(k):
     noise, lvl, rng = k
-    p = float(next(iter(data[k]["full"].values()))[0]["p"])
+    p = float(next(iter(next(iter(data[k].values())).values()))[0]["p"])
     nz = "no noise" if noise == "none" else f"{noise} p = {p:g}"
     return f"level {lvl}, range {rng}\n{nz}"
 
